@@ -12,6 +12,20 @@ export class WasmRouter {
         wasm.__wbg_wasmrouter_free(ptr, 0);
     }
     /**
+     * Returns the number of decoded `MicroCache` cells held in the lazy provider LRU cache.
+     * @returns {number}
+     */
+    cached_cell_count() {
+        const ret = wasm.wasmrouter_cached_cell_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Signals cancellation for the current or next routing call.
+     */
+    cancel() {
+        wasm.wasmrouter_cancel(this.__wbg_ptr);
+    }
+    /**
      * Clears the loaded routing graph and segment index caches while preserving any attached lazy `CellProvider`.
      */
     clear_graph() {
@@ -87,6 +101,25 @@ export class WasmRouter {
         }
     }
     /**
+     * Loads a BRouter profile (.brf) text with optional JSON parameter overrides
+     * (for example `{"avoid_main_roads":"8"}`).
+     * @param {string} name
+     * @param {string} content
+     * @param {string | null} [params_json]
+     */
+    load_profile_with_params(name, content, params_json) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(content, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        var ptr2 = isLikeNone(params_json) ? 0 : passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmrouter_load_profile_with_params(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Returns the number of `MicroCache` cells currently decoded in the graph.
      * @returns {number}
      */
@@ -149,6 +182,12 @@ export class WasmRouter {
         wasm.wasmrouter_remove_profile(this.__wbg_ptr, ptr0, len0);
     }
     /**
+     * Clears any pending cancellation flag.
+     */
+    reset_cancel() {
+        wasm.wasmrouter_reset_cancel(this.__wbg_ptr);
+    }
+    /**
      * Computes a route for given waypoints ("lon,lat|lon,lat") and returns a GeoJSON string.
      * @param {string} waypoints_str
      * @param {string} profile_name
@@ -167,6 +206,71 @@ export class WasmRouter {
             var ptr2 = isLikeNone(nogos_str) ? 0 : passStringToWasm0(nogos_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             var len2 = WASM_VECTOR_LEN;
             const ret = wasm.wasmrouter_route(this.__wbg_ptr, ptr0, len0, ptr1, len1, alternative_idx, ptr2, len2);
+            var ptr4 = ret[0];
+            var len4 = ret[1];
+            if (ret[3]) {
+                ptr4 = 0; len4 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred5_0 = ptr4;
+            deferred5_1 = len4;
+            return getStringFromWasm0(ptr4, len4);
+        } finally {
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+        }
+    }
+    /**
+     * Computes a round-trip loop starting and ending at `(start_lon, start_lat)` with optional
+     * JSON options (`distanceM`, `points`, `startDirectionDeg`, `allowSamewayback`, `nogos`,
+     * `polylines`, `polygons`, `turnInstructionMode`, `maxNodes`) and returns a GeoJSON string.
+     * @param {number} start_lon
+     * @param {number} start_lat
+     * @param {string} profile_name
+     * @param {string | null} [options_json]
+     * @returns {string}
+     */
+    route_round_trip(start_lon, start_lat, profile_name, options_json) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const ptr0 = passStringToWasm0(profile_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            var ptr1 = isLikeNone(options_json) ? 0 : passStringToWasm0(options_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            const ret = wasm.wasmrouter_route_round_trip(this.__wbg_ptr, start_lon, start_lat, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
+     * Computes a route with extended JSON options (`alternativeIdx`, `nogos`, `polylines`,
+     * `polygons`, `straight`, `turnInstructionMode`, `startDirection`, `forceStartDirection`,
+     * `maxNodes`) and returns a GeoJSON string.
+     * @param {string} waypoints_str
+     * @param {string} profile_name
+     * @param {string | null} [options_json]
+     * @returns {string}
+     */
+    route_with_options(waypoints_str, profile_name, options_json) {
+        let deferred5_0;
+        let deferred5_1;
+        try {
+            const ptr0 = passStringToWasm0(waypoints_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(profile_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            var ptr2 = isLikeNone(options_json) ? 0 : passStringToWasm0(options_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len2 = WASM_VECTOR_LEN;
+            const ret = wasm.wasmrouter_route_with_options(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
             var ptr4 = ret[0];
             var len4 = ret[1];
             if (ret[3]) {

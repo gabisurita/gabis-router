@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -6,8 +7,8 @@ use brouter_rs::dsl::lookups::LookupData;
 use brouter_rs::dsl::parser::Profile;
 use brouter_rs::graph::routing_graph::RoutingGraph;
 use brouter_rs::rd5::rd5_slice::{LazyRd5Provider, Rd5SegmentReader};
-use brouter_rs::routing::nogo::{parse_lonlats, parse_nogos};
-use brouter_rs::routing::search::{AStarRouter, RouteRequest, RoutingOptions};
+use brouter_rs::routing::nogo::{parse_lonlats, parse_nogo_polygons, parse_nogos};
+use brouter_rs::routing::search::{AStarRouter, RoundTripOptions, RouteRequest, RoutingOptions};
 use route_tools::{
     inspect_nearest_way, to_geojson_with_segments, GpxMatchRequest, MapMatchOptions,
     RouteMatcherExt,
@@ -51,6 +52,42 @@ impl Rd5SegmentReader for JsRd5SegmentReader {
     }
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmRouteOptions {
+    alternative_idx: Option<usize>,
+    nogos: Option<String>,
+    polylines: Option<String>,
+    polygons: Option<String>,
+    straight: Option<String>,
+    turn_instruction_mode: Option<i32>,
+    start_direction: Option<f64>,
+    force_start_direction: Option<bool>,
+    max_nodes: Option<usize>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmRoundTripOptions {
+    distance_m: Option<f64>,
+    points: Option<usize>,
+    start_direction_deg: Option<f64>,
+    allow_samewayback: Option<bool>,
+    nogos: Option<String>,
+    polylines: Option<String>,
+    polygons: Option<String>,
+    turn_instruction_mode: Option<i32>,
+    max_nodes: Option<usize>,
+}
+
+struct ResetCancelOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for ResetCancelOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 #[wasm_bindgen]
 pub struct WasmRouter {
     lookups: Option<LookupData>,
@@ -58,6 +95,7 @@ pub struct WasmRouter {
     graph: RoutingGraph,
     router: AStarRouter,
     lazy_provider: Option<Arc<LazyRd5Provider>>,
+    cancel_flag: AtomicBool,
 }
 
 impl Default for WasmRouter {
@@ -77,7 +115,26 @@ impl WasmRouter {
             graph: RoutingGraph::new(),
             router: AStarRouter::new(),
             lazy_provider: None,
+            cancel_flag: AtomicBool::new(false),
         }
+    }
+
+    /// Signals cancellation for the current or next routing call.
+    pub fn cancel(&self) {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+    }
+
+    /// Clears any pending cancellation flag.
+    pub fn reset_cancel(&self) {
+        self.cancel_flag.store(false, Ordering::Relaxed);
+    }
+
+    /// Returns the number of decoded `MicroCache` cells held in the lazy provider LRU cache.
+    pub fn cached_cell_count(&self) -> usize {
+        self.lazy_provider
+            .as_ref()
+            .map(|p| p.cached_cell_count())
+            .unwrap_or(0)
     }
 
     /// Attaches JS callbacks `(size_fn(name) -> number, read_fn(name, start, end) -> Uint8Array)`
@@ -126,10 +183,39 @@ impl WasmRouter {
 
     /// Loads a BRouter profile (.brf) text and evicts any superseded profile cost tables.
     pub fn load_profile(&mut self, name: &str, content: &str) -> Result<(), JsValue> {
+        self.load_profile_with_params(name, content, None)
+    }
+
+    /// Loads a BRouter profile (.brf) text with optional JSON parameter overrides
+    /// (for example `{"avoid_main_roads":"8"}`).
+    pub fn load_profile_with_params(
+        &mut self,
+        name: &str,
+        content: &str,
+        params_json: Option<String>,
+    ) -> Result<(), JsValue> {
         let Some(lookups) = &self.lookups else {
             return Err(JsValue::from_str("Lookups must be loaded before profiles"));
         };
-        let profile = Profile::parse(name, content, lookups)
+        let params: Option<HashMap<String, String>> = match params_json.as_deref() {
+            Some(s) if !s.trim().is_empty() => {
+                let raw: HashMap<String, serde_json::Value> = serde_json::from_str(s)
+                    .map_err(|e| JsValue::from_str(&format!("Invalid profile params JSON: {e}")))?;
+                let map = raw
+                    .into_iter()
+                    .map(|(k, v)| {
+                        let s = match v {
+                            serde_json::Value::String(s) => s,
+                            other => other.to_string(),
+                        };
+                        (k, s)
+                    })
+                    .collect();
+                Some(map)
+            }
+            _ => None,
+        };
+        let profile = Profile::parse_with_params(name, content, lookups, params.as_ref())
             .map_err(|e| JsValue::from_str(&format!("Failed to parse profile {name}: {e}")))?;
         self.profiles.insert(name.to_string(), profile);
         self.prune_profile_cost_cache();
@@ -161,6 +247,42 @@ impl WasmRouter {
         alternative_idx: usize,
         nogos_str: Option<String>,
     ) -> Result<String, JsValue> {
+        let opts = WasmRouteOptions {
+            alternative_idx: Some(alternative_idx),
+            nogos: nogos_str,
+            ..Default::default()
+        };
+        self.route_internal(waypoints_str, profile_name, opts)
+    }
+
+    /// Computes a route with extended JSON options (`alternativeIdx`, `nogos`, `polylines`,
+    /// `polygons`, `straight`, `turnInstructionMode`, `startDirection`, `forceStartDirection`,
+    /// `maxNodes`) and returns a GeoJSON string.
+    pub fn route_with_options(
+        &mut self,
+        waypoints_str: &str,
+        profile_name: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        let opts: WasmRouteOptions = match options_json.as_deref() {
+            Some(s) if !s.trim().is_empty() => serde_json::from_str(s)
+                .map_err(|e| JsValue::from_str(&format!("Invalid route options JSON: {e}")))?,
+            _ => WasmRouteOptions::default(),
+        };
+        self.route_internal(waypoints_str, profile_name, opts)
+    }
+
+    /// Computes a round-trip loop starting and ending at `(start_lon, start_lat)` with optional
+    /// JSON options (`distanceM`, `points`, `startDirectionDeg`, `allowSamewayback`, `nogos`,
+    /// `polylines`, `polygons`, `turnInstructionMode`, `maxNodes`) and returns a GeoJSON string.
+    pub fn route_round_trip(
+        &mut self,
+        start_lon: f64,
+        start_lat: f64,
+        profile_name: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        let _reset_guard = ResetCancelOnDrop(&self.cancel_flag);
         let Some(lookups) = &self.lookups else {
             return Err(JsValue::from_str("Lookups not loaded"));
         };
@@ -169,24 +291,40 @@ impl WasmRouter {
                 "Profile not found: {profile_name}"
             )));
         };
-
-        let parsed = parse_lonlats(waypoints_str, None).map_err(|e| JsValue::from_str(&e))?;
-        let nogos = nogos_str.as_deref().map(parse_nogos).unwrap_or_default();
-
+        let opts: WasmRoundTripOptions = match options_json.as_deref() {
+            Some(s) if !s.trim().is_empty() => serde_json::from_str(s)
+                .map_err(|e| JsValue::from_str(&format!("Invalid round-trip options JSON: {e}")))?,
+            _ => WasmRoundTripOptions::default(),
+        };
+        let mut nogos = opts.nogos.as_deref().map(parse_nogos).unwrap_or_default();
+        if let Some(ref polylines_str) = opts.polylines {
+            nogos.extend(parse_nogo_polygons(polylines_str, false));
+        }
+        if let Some(ref polygons_str) = opts.polygons {
+            nogos.extend(parse_nogo_polygons(polygons_str, true));
+        }
+        let rt_opts = RoundTripOptions {
+            distance_m: opts.distance_m.unwrap_or(1_500.0),
+            points: opts.points.unwrap_or(5),
+            start_direction_deg: opts.start_direction_deg,
+            allow_samewayback: opts.allow_samewayback.unwrap_or(false),
+        };
         let route = self
             .router
-            .route(RouteRequest {
-                graph: &mut self.graph,
+            .route_round_trip(
+                &mut self.graph,
                 lookups,
                 profile,
-                waypoints: &parsed.waypoints,
-                options: RoutingOptions {
-                    alternative_idx,
+                (start_lon, start_lat),
+                rt_opts,
+                RoutingOptions {
                     nogos: &nogos,
-                    direct_legs: &parsed.direct_legs,
+                    turn_instruction_mode: opts.turn_instruction_mode,
+                    cancel: Some(&self.cancel_flag),
+                    max_nodes: opts.max_nodes,
                     ..Default::default()
                 },
-            })
+            )
             .map_err(|e| JsValue::from_str(&format!("Routing failed: {e}")))?;
 
         Ok(to_geojson_with_segments(&route, profile_name))
@@ -258,6 +396,56 @@ impl WasmRouter {
 }
 
 impl WasmRouter {
+    fn route_internal(
+        &mut self,
+        waypoints_str: &str,
+        profile_name: &str,
+        opts: WasmRouteOptions,
+    ) -> Result<String, JsValue> {
+        let _reset_guard = ResetCancelOnDrop(&self.cancel_flag);
+        let Some(lookups) = &self.lookups else {
+            return Err(JsValue::from_str("Lookups not loaded"));
+        };
+        let Some(profile) = self.profiles.get(profile_name) else {
+            return Err(JsValue::from_str(&format!(
+                "Profile not found: {profile_name}"
+            )));
+        };
+
+        let parsed = parse_lonlats(waypoints_str, opts.straight.as_deref())
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut nogos = opts.nogos.as_deref().map(parse_nogos).unwrap_or_default();
+        if let Some(ref polylines_str) = opts.polylines {
+            nogos.extend(parse_nogo_polygons(polylines_str, false));
+        }
+        if let Some(ref polygons_str) = opts.polygons {
+            nogos.extend(parse_nogo_polygons(polygons_str, true));
+        }
+
+        let route = self
+            .router
+            .route(RouteRequest {
+                graph: &mut self.graph,
+                lookups,
+                profile,
+                waypoints: &parsed.waypoints,
+                options: RoutingOptions {
+                    alternative_idx: opts.alternative_idx.unwrap_or(0),
+                    nogos: &nogos,
+                    start_direction: opts.start_direction,
+                    force_start_direction: opts.force_start_direction.unwrap_or(false),
+                    turn_instruction_mode: opts.turn_instruction_mode,
+                    direct_legs: &parsed.direct_legs,
+                    cancel: Some(&self.cancel_flag),
+                    max_nodes: opts.max_nodes,
+                    timeout: None,
+                },
+            })
+            .map_err(|e| JsValue::from_str(&format!("Routing failed: {e}")))?;
+
+        Ok(to_geojson_with_segments(&route, profile_name))
+    }
+
     fn prune_profile_cost_cache(&self) {
         let active_hashes: HashSet<u64> = self.profiles.values().map(|p| p.content_hash).collect();
         if let Ok(mut cache) = self.graph.profile_cost_cache.write() {
@@ -267,5 +455,50 @@ impl WasmRouter {
                 cache.shrink_to_fit();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WasmRoundTripOptions, WasmRouteOptions};
+
+    #[test]
+    fn test_wasm_options_deserialization() {
+        let route_opts: WasmRouteOptions = serde_json::from_str(
+            r#"{
+                "alternativeIdx": 2,
+                "nogos": "-0.14,51.46,50",
+                "polylines": "-0.14,51.46,-0.13,51.47",
+                "polygons": "-0.14,51.46,-0.13,51.46,-0.13,51.47",
+                "straight": "0",
+                "turnInstructionMode": 2,
+                "startDirection": 90.0,
+                "forceStartDirection": true,
+                "maxNodes": 50000
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(route_opts.alternative_idx, Some(2));
+        assert_eq!(route_opts.turn_instruction_mode, Some(2));
+        assert_eq!(route_opts.start_direction, Some(90.0));
+        assert_eq!(route_opts.force_start_direction, Some(true));
+        assert_eq!(route_opts.max_nodes, Some(50_000));
+        assert!(route_opts.polygons.is_some());
+
+        let rt_opts: WasmRoundTripOptions = serde_json::from_str(
+            r#"{
+                "distanceM": 2500.0,
+                "points": 6,
+                "startDirectionDeg": 135.0,
+                "allowSamewayback": false,
+                "turnInstructionMode": 3
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(rt_opts.distance_m, Some(2_500.0));
+        assert_eq!(rt_opts.points, Some(6));
+        assert_eq!(rt_opts.start_direction_deg, Some(135.0));
+        assert_eq!(rt_opts.allow_samewayback, Some(false));
+        assert_eq!(rt_opts.turn_instruction_mode, Some(3));
     }
 }
