@@ -4535,15 +4535,97 @@ textarea {
   color: #f87171;
 }
 
-.pe-range-input {
+.pe-slider-control {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 100%;
-  height: 5px;
-  accent-color: var(--accent);
-  cursor: pointer;
+  height: 22px;
+  padding: 0 8px;
+  pointer-events: none;
+  user-select: none;
 }
 
-.pe-range-input:disabled {
+.pe-range-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pe-slider-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.pe-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.pe-slider-thumb {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: pan-y;
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pe-slider-knob {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--field);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.1s ease, box-shadow 0.12s ease;
+  pointer-events: none;
+}
+
+.pe-slider-thumb:hover .pe-slider-knob {
+  transform: scale(1.1);
+}
+
+.pe-slider-control.dragging .pe-slider-thumb {
+  cursor: grabbing;
+}
+
+.pe-slider-control.dragging .pe-slider-knob {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.pe-range-input:focus-visible + .pe-slider-track .pe-slider-knob {
+  box-shadow: 0 0 0 3px var(--accent-border), 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.pe-slider-control.disabled .pe-slider-track {
   opacity: 0.35;
+}
+
+.pe-content-disabled .pe-slider-thumb,
+.pe-slider-control.disabled .pe-slider-thumb {
+  pointer-events: none;
   cursor: not-allowed;
 }
 
@@ -5533,8 +5615,23 @@ button.rl-stop-pill.is-clickable:hover {
     line-height: 1.3;
   }
 
-  .pe-range-input {
-    height: 8px;
+  .pe-slider-control {
+    height: 30px;
+    padding: 0 10px;
+  }
+
+  .pe-slider-track {
+    height: 6px;
+  }
+
+  .pe-slider-thumb {
+    width: 40px;
+    height: 40px;
+  }
+
+  .pe-slider-knob {
+    width: 20px;
+    height: 20px;
   }
 
   .pe-footer {

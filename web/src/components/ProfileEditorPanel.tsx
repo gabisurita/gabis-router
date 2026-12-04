@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext, useMemo } from 'react';
 import type { useRouting } from '../hooks/useRouting.ts';
 import {
   downloadBrfFile,
   generateBrfFromAxes,
   normalizeProfileAxes,
+  snapSliderValue,
   TEMPLATE_PRESETS,
   type BaseTemplateId,
   type CustomProfileRecord,
@@ -16,6 +17,14 @@ interface ProfileEditorPanelProps {
   routing: ReturnType<typeof useRouting>;
   onClose: () => void;
 }
+
+const SliderDragContext = React.createContext<{
+  onDragStart: () => void;
+  onDragEnd: () => void;
+}>({
+  onDragStart: () => {},
+  onDragEnd: () => {},
+});
 
 const BASE_TEMPLATE_ORDER: BaseTemplateId[] = [
   'gabis-fast-city',
@@ -71,6 +80,120 @@ const SliderRow: React.FC<SliderRowProps> = ({
       ? formatValue(safeVal)
       : `${Number(safeVal.toFixed(3))}${unit ? ` ${unit}` : ''}`;
 
+  const span = max - min;
+  const pct = span > 0 ? Math.min(100, Math.max(0, ((safeVal - min) / span) * 100)) : 0;
+
+  const sliderDrag = useContext(SliderDragContext);
+  const sliderDragRef = useRef(sliderDrag);
+  sliderDragRef.current = sliderDrag;
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [isThumbDragging, setIsThumbDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    trackLeft: number;
+    trackWidth: number;
+    grabOffsetX: number;
+    activated: boolean;
+    lastEmittedVal: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragRef.current?.activated) {
+        dragRef.current = null;
+        sliderDragRef.current.onDragEnd();
+      }
+    };
+  }, []);
+
+  const finishThumbDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (e && e.pointerId !== drag.pointerId) return;
+    const wasActivated = drag.activated;
+    dragRef.current = null;
+    setIsThumbDragging(false);
+    if (e && e.currentTarget.hasPointerCapture?.(drag.pointerId)) {
+      e.currentTarget.releasePointerCapture(drag.pointerId);
+    }
+    if (wasActivated) {
+      sliderDragRef.current.onDragEnd();
+    }
+  };
+
+  const handleThumbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isDisallowed) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+
+    const thumbCenterX = rect.left + (pct / 100) * rect.width;
+
+    if (e.pointerType !== 'touch') {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      setIsThumbDragging(true);
+    }
+
+    dragRef.current = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      trackLeft: rect.left,
+      trackWidth: rect.width,
+      grabOffsetX: e.clientX - thumbCenterX,
+      activated: false,
+      lastEmittedVal: safeVal,
+    };
+  };
+
+  const handleThumbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (isDisallowed) {
+      finishThumbDrag(e);
+      return;
+    }
+
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+
+    if (!drag.activated) {
+      if (drag.pointerType === 'touch') {
+        if (Math.abs(dy) > 6 && Math.abs(dy) > Math.abs(dx)) {
+          dragRef.current = null;
+          setIsThumbDragging(false);
+          return;
+        }
+        if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(dy)) {
+          return;
+        }
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        setIsThumbDragging(true);
+      } else if (Math.abs(dx) < 1) {
+        return;
+      }
+      drag.activated = true;
+      sliderDragRef.current.onDragStart();
+    }
+
+    const effectiveX = e.clientX - drag.grabOffsetX;
+    const ratio = (effectiveX - drag.trackLeft) / drag.trackWidth;
+    const raw = min + ratio * (max - min);
+    const nextVal = snapSliderValue(raw, min, max, step);
+    if (nextVal !== drag.lastEmittedVal) {
+      drag.lastEmittedVal = nextVal;
+      onChange(nextVal);
+    }
+  };
+
   return (
     <div className="pe-slider-row">
       <div className="pe-slider-header">
@@ -102,17 +225,36 @@ const SliderRow: React.FC<SliderRowProps> = ({
           <span className={`pe-slider-val ${isDisallowed ? 'disallowed' : ''}`}>{displayVal}</span>
         </div>
       </div>
-      <input
-        id={id}
-        type="range"
-        className="pe-range-input"
-        min={min}
-        max={max}
-        step={step}
-        value={safeVal}
-        disabled={isDisallowed}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
+      <div
+        className={`pe-slider-control ${isDisallowed ? 'disabled' : ''} ${isThumbDragging ? 'dragging' : ''}`}
+      >
+        <input
+          id={id}
+          type="range"
+          className="pe-range-input"
+          min={min}
+          max={max}
+          step={step}
+          value={safeVal}
+          disabled={isDisallowed}
+          aria-label={label}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <div className="pe-slider-track" ref={trackRef} aria-hidden="true">
+          <div className="pe-slider-fill" style={{ width: `${pct}%` }} />
+          <div
+            className="pe-slider-thumb"
+            style={{ left: `${pct}%` }}
+            onPointerDown={handleThumbPointerDown}
+            onPointerMove={handleThumbPointerMove}
+            onPointerUp={finishThumbDrag}
+            onPointerCancel={finishThumbDrag}
+            onLostPointerCapture={finishThumbDrag}
+          >
+            <span className="pe-slider-knob" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -518,17 +660,22 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
 
   const isSavedCustomSelected = routing.customProfiles.some((c) => c.id === selectedSource);
 
+  const sliderDragHandlers = useMemo(
+    () => ({
+      onDragStart: () => {
+        setIsDraggingSlider(true);
+        routing.abortInFlightProfileRoute(activeProfileIdRef.current);
+      },
+      onDragEnd: () => {
+        setIsDraggingSlider(false);
+      },
+    }),
+    [routing.abortInFlightProfileRoute],
+  );
+
   return (
-    <div
-      id="profile-editor-panel"
-      className="pe-panel"
-      onPointerDownCapture={(e) => {
-        if ((e.target as HTMLElement)?.classList?.contains('pe-range-input')) {
-          setIsDraggingSlider(true);
-          routing.abortInFlightProfileRoute(activeProfileIdRef.current);
-        }
-      }}
-    >
+    <SliderDragContext.Provider value={sliderDragHandlers}>
+      <div id="profile-editor-panel" className="pe-panel">
       <div className="pe-header">
         <div className="pe-header-top">
           <div className="pe-title-wrap">
@@ -1679,18 +1826,18 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             </div>
           </details>
 
-          {/* Section 9: Turns, Junctions & Barriers (all 0 to 300 m) */}
+          {/* Section 9: Turns, Signals & Barriers */}
           <details className={`pe-section ${!axes.enableTurnPenalties ? 'pe-section-disabled' : ''}`}>
             <summary className="pe-section-summary">
-              <span>9. Turns, Junctions &amp; Barriers</span>
+              <span>9. Turns, Signals &amp; Barriers</span>
               <div className="pe-section-summary-right">
                 <span className={`pe-section-badge ${axes.enableTurnPenalties ? 'pe-badge-c' : 'pe-badge-off'}`}>
-                  {axes.enableTurnPenalties ? '+0–300 m' : 'Off'}
+                  {axes.enableTurnPenalties ? '+0–400 m' : 'Off'}
                 </span>
                 <SectionSummarySwitch
                   id="pe-enable-turns"
                   checked={axes.enableTurnPenalties}
-                  label="Turn, Junction & Barrier Penalties"
+                  label="Turn, Signal & Barrier Penalties"
                   onChange={(v) => handleAxisChange('enableTurnPenalties', v)}
                 />
               </div>
@@ -1698,29 +1845,32 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             <div className="pe-section-content">
               <div className={`pe-section-subcontrols ${!axes.enableTurnPenalties ? 'pe-content-disabled' : ''}`}>
                 <div className="pe-subsection-header">
-                  <span>9a. Turn Geometry (turncost)</span>
+                  <span>9a. Turn Geometry: Left or Right (turncost)</span>
                   <span className="pe-section-badge pe-badge-c">+0–300 m</span>
+                </div>
+                <div className="pe-subsection-note">
+                  Penalizes sharp bends in <strong>either direction (left or right)</strong> equally to reduce zig-zags. To avoid right turns across oncoming traffic, use <strong>9b</strong> below.
                 </div>
                 <SliderRow
                   id="pe-turn-generic"
-                  label="Generic 90° turn cost"
+                  label="Generic 90° turn (left or right)"
                   value={axes.turnCostGeneric}
                   min={0}
                   max={300}
                   step={10}
                   formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter turncost (scaled by 1 - cos(angle)): virtual metres added for a 90-degree bend on ordinary roads. Because turncost applies to every geometry vertex, keep this moderate (90–150 m) and use the junction node sliders below to penalize intersections."
+                  tooltip="BRouter turncost (scaled by 1 - cos(angle)): virtual metres added for a 90-degree bend in either direction (left or right) on ordinary roads. Because turncost applies to every geometry vertex, keep this moderate (90–150 m) and use the right-turn and junction sliders below to penalize intersections."
                   onChange={(v) => handleAxisChange('turnCostGeneric', v)}
                 />
                 <SliderRow
                   id="pe-turn-cycleroute"
-                  label="Cycle route 90° turn cost"
+                  label="Cycle route 90° turn (left or right)"
                   value={axes.turnCostCycleRoute}
                   min={0}
                   max={300}
                   step={10}
                   formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter turncost on designated cycle routes (route=bicycle) and safe cycle-lane roads, which often curve around modal filters."
+                  tooltip="BRouter turncost in either direction (left or right) on designated cycle routes (route=bicycle) and safe cycle-lane roads, which often curve around modal filters."
                   onChange={(v) => handleAxisChange('turnCostCycleRoute', v)}
                 />
                 <SliderRow
@@ -1736,7 +1886,97 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
                 />
 
                 <div className="pe-subsection-header pe-subsection-divider">
-                  <span>9b. Junction Nodes &amp; Road Transitions</span>
+                  <span>9b. Right Turns Across Traffic (Prefer Left)</span>
+                  <div className="pe-section-summary-right">
+                    <span
+                      className={`pe-section-badge ${axes.enableTurnAcrossTraffic ? 'pe-badge-c' : 'pe-badge-off'}`}
+                    >
+                      {axes.enableTurnAcrossTraffic ? '+0–400 m' : 'Off'}
+                    </span>
+                    <SectionSummarySwitch
+                      id="pe-enable-turn-across"
+                      checked={axes.enableTurnAcrossTraffic}
+                      label="Right Turns Across Oncoming Traffic Penalties"
+                      onChange={(v) => handleAxisChange('enableTurnAcrossTraffic', v)}
+                    />
+                  </div>
+                </div>
+                <div
+                  className={`pe-section-subcontrols ${!axes.enableTurnAcrossTraffic ? 'pe-content-disabled' : ''}`}
+                >
+                  <div className="pe-subsection-note">
+                    UK left-hand traffic (<code>cost_ToRight_from_H</code>). Adds virtual distance when turning <strong>right across oncoming lanes</strong> off a major road onto a minor street or path, favouring left turns instead. Left turns add <code>+0 m</code>.
+                  </div>
+                  <SliderRow
+                    id="pe-turn-across-1"
+                    label="Class 1: Very low risk right turn"
+                    value={axes.turnAcrossTrafficClass1Cost}
+                    min={0}
+                    max={400}
+                    step={5}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class1: extra virtual metres when turning right (across oncoming UK left-hand traffic) from a major road (tertiary..primary, prio >= 21) onto a minor street or path (prio <= 20) at a Class 1 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass1Cost', v)}
+                  />
+                  <SliderRow
+                    id="pe-turn-across-2"
+                    label="Class 2: Low risk right turn"
+                    value={axes.turnAcrossTrafficClass2Cost}
+                    min={0}
+                    max={400}
+                    step={5}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class2: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 2 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass2Cost', v)}
+                  />
+                  <SliderRow
+                    id="pe-turn-across-3"
+                    label="Class 3: Moderate risk right turn"
+                    value={axes.turnAcrossTrafficClass3Cost}
+                    min={0}
+                    max={400}
+                    step={5}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class3: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 3 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass3Cost', v)}
+                  />
+                  <SliderRow
+                    id="pe-turn-across-4"
+                    label="Class 4: High risk right turn"
+                    value={axes.turnAcrossTrafficClass4Cost}
+                    min={0}
+                    max={400}
+                    step={5}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class4: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 4 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass4Cost', v)}
+                  />
+                  <SliderRow
+                    id="pe-turn-across-5"
+                    label="Class 5: Very high risk right turn"
+                    value={axes.turnAcrossTrafficClass5Cost}
+                    min={0}
+                    max={400}
+                    step={5}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class5: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 5 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass5Cost', v)}
+                  />
+                  <SliderRow
+                    id="pe-turn-across-6"
+                    label="Class 6: Extreme risk right turn"
+                    value={axes.turnAcrossTrafficClass6Cost}
+                    min={0}
+                    max={400}
+                    step={10}
+                    formatValue={(v) => `+${v} m`}
+                    tooltip="BRouter cost_ToRight_from_H_class6: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 6 junction."
+                    onChange={(v) => handleAxisChange('turnAcrossTrafficClass6Cost', v)}
+                  />
+                </div>
+
+                <div className="pe-subsection-header pe-subsection-divider">
+                  <span>9c. Junction Nodes &amp; Road Transitions</span>
                   <span className="pe-section-badge pe-badge-c">+0–300 m</span>
                 </div>
                 <SliderRow
@@ -1774,155 +2014,7 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
                 />
 
                 <div className="pe-subsection-header pe-subsection-divider">
-                  <span>9c. Uncontrolled Road Crossings (estimated_crossing_class=1..6)</span>
-                  <span className="pe-section-badge pe-badge-c">+0–1000 m</span>
-                </div>
-                <SliderRow
-                  id="pe-crossing-1"
-                  label="Class 1: Very low risk (traffic class 1-2 or refuge island)"
-                  value={axes.crossingClass1Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 1 junction from a minor road or cycleway/path (way:coming_from_lowprio). Applies regardless of turn angle."
-                  onChange={(v) => handleAxisChange('crossingClass1Cost', v)}
-                />
-                <SliderRow
-                  id="pe-crossing-2"
-                  label="Class 2: Low risk (traffic class 2-3)"
-                  value={axes.crossingClass2Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 2 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
-                  onChange={(v) => handleAxisChange('crossingClass2Cost', v)}
-                />
-                <SliderRow
-                  id="pe-crossing-3"
-                  label="Class 3: Moderate risk (traffic class 3-4)"
-                  value={axes.crossingClass3Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 3 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
-                  onChange={(v) => handleAxisChange('crossingClass3Cost', v)}
-                />
-                <SliderRow
-                  id="pe-crossing-4"
-                  label="Class 4: High risk (traffic class 4-5)"
-                  value={axes.crossingClass4Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 4 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
-                  onChange={(v) => handleAxisChange('crossingClass4Cost', v)}
-                />
-                <SliderRow
-                  id="pe-crossing-5"
-                  label="Class 5: Very high risk (traffic class 5-6)"
-                  value={axes.crossingClass5Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 5 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
-                  onChange={(v) => handleAxisChange('crossingClass5Cost', v)}
-                />
-                <SliderRow
-                  id="pe-crossing-6"
-                  label="Class 6: Extreme risk (traffic class 6, fast or multi-lane)"
-                  value={axes.crossingClass6Cost}
-                  min={0}
-                  max={1000}
-                  step={10}
-                  disallowable
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="Node initialcost when entering or crossing a Class 6 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
-                  onChange={(v) => handleAxisChange('crossingClass6Cost', v)}
-                />
-
-                <div className="pe-subsection-header pe-subsection-divider">
-                  <span>9d. Turns Across Oncoming Traffic (cost_ToRight_from_H)</span>
-                  <span className="pe-section-badge pe-badge-c">+0–400 m</span>
-                </div>
-                <SliderRow
-                  id="pe-turn-across-1"
-                  label="Class 1: Very low risk right turn"
-                  value={axes.turnAcrossTrafficClass1Cost}
-                  min={0}
-                  max={400}
-                  step={5}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class1: extra virtual metres when turning right (across oncoming UK left-hand traffic) from a major road (tertiary..primary, prio >= 21) onto a minor street or path (prio <= 20) at a Class 1 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass1Cost', v)}
-                />
-                <SliderRow
-                  id="pe-turn-across-2"
-                  label="Class 2: Low risk right turn"
-                  value={axes.turnAcrossTrafficClass2Cost}
-                  min={0}
-                  max={400}
-                  step={5}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class2: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 2 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass2Cost', v)}
-                />
-                <SliderRow
-                  id="pe-turn-across-3"
-                  label="Class 3: Moderate risk right turn"
-                  value={axes.turnAcrossTrafficClass3Cost}
-                  min={0}
-                  max={400}
-                  step={5}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class3: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 3 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass3Cost', v)}
-                />
-                <SliderRow
-                  id="pe-turn-across-4"
-                  label="Class 4: High risk right turn"
-                  value={axes.turnAcrossTrafficClass4Cost}
-                  min={0}
-                  max={400}
-                  step={5}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class4: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 4 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass4Cost', v)}
-                />
-                <SliderRow
-                  id="pe-turn-across-5"
-                  label="Class 5: Very high risk right turn"
-                  value={axes.turnAcrossTrafficClass5Cost}
-                  min={0}
-                  max={400}
-                  step={5}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class5: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 5 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass5Cost', v)}
-                />
-                <SliderRow
-                  id="pe-turn-across-6"
-                  label="Class 6: Extreme risk right turn"
-                  value={axes.turnAcrossTrafficClass6Cost}
-                  min={0}
-                  max={400}
-                  step={10}
-                  formatValue={(v) => `+${v} m`}
-                  tooltip="BRouter cost_ToRight_from_H_class6: extra virtual metres when turning right across oncoming traffic from a major road onto a minor road at a Class 6 junction."
-                  onChange={(v) => handleAxisChange('turnAcrossTrafficClass6Cost', v)}
-                />
-
-                <div className="pe-subsection-header pe-subsection-divider">
-                  <span>9e. One-Ways, Barriers, Steps &amp; Ferries</span>
+                  <span>9d. One-Ways, Barriers, Steps &amp; Ferries</span>
                   <span className="pe-section-badge pe-badge-c">+0–300</span>
                 </div>
                 <SliderRow
@@ -1965,6 +2057,101 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             </div>
           </details>
 
+          {/* Section 10: Uncontrolled Road Crossings */}
+          <details className={`pe-section ${!axes.enableCrossingPenalties ? 'pe-section-disabled' : ''}`}>
+            <summary className="pe-section-summary">
+              <span>10. Uncontrolled Road Crossings (crossing_class)</span>
+              <div className="pe-section-summary-right">
+                <span className={`pe-section-badge ${axes.enableCrossingPenalties ? 'pe-badge-c' : 'pe-badge-off'}`}>
+                  {axes.enableCrossingPenalties ? '+0–1000 m' : 'Off'}
+                </span>
+                <SectionSummarySwitch
+                  id="pe-enable-crossings"
+                  checked={axes.enableCrossingPenalties}
+                  label="Uncontrolled Road Crossing Penalties"
+                  onChange={(v) => handleAxisChange('enableCrossingPenalties', v)}
+                />
+              </div>
+            </summary>
+            <div className={`pe-section-content ${!axes.enableCrossingPenalties ? 'pe-content-disabled' : ''}`}>
+              <div className="pe-subsection-note">
+                Extra virtual metres when entering or crossing a busy road from a minor street, cycleway, or path without traffic signals (<code>estimated_crossing_class=1..6</code>). Applies regardless of turn direction.
+              </div>
+              <SliderRow
+                id="pe-crossing-1"
+                label="Class 1: Very low risk (traffic class 1-2 or refuge island)"
+                value={axes.crossingClass1Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 1 junction from a minor road or cycleway/path (way:coming_from_lowprio). Applies regardless of turn angle."
+                onChange={(v) => handleAxisChange('crossingClass1Cost', v)}
+              />
+              <SliderRow
+                id="pe-crossing-2"
+                label="Class 2: Low risk (traffic class 2-3)"
+                value={axes.crossingClass2Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 2 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
+                onChange={(v) => handleAxisChange('crossingClass2Cost', v)}
+              />
+              <SliderRow
+                id="pe-crossing-3"
+                label="Class 3: Moderate risk (traffic class 3-4)"
+                value={axes.crossingClass3Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 3 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
+                onChange={(v) => handleAxisChange('crossingClass3Cost', v)}
+              />
+              <SliderRow
+                id="pe-crossing-4"
+                label="Class 4: High risk (traffic class 4-5)"
+                value={axes.crossingClass4Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 4 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
+                onChange={(v) => handleAxisChange('crossingClass4Cost', v)}
+              />
+              <SliderRow
+                id="pe-crossing-5"
+                label="Class 5: Very high risk (traffic class 5-6)"
+                value={axes.crossingClass5Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 5 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
+                onChange={(v) => handleAxisChange('crossingClass5Cost', v)}
+              />
+              <SliderRow
+                id="pe-crossing-6"
+                label="Class 6: Extreme risk (traffic class 6, fast or multi-lane)"
+                value={axes.crossingClass6Cost}
+                min={0}
+                max={1000}
+                step={10}
+                disallowable
+                formatValue={(v) => `+${v} m`}
+                tooltip="Node initialcost when entering or crossing a Class 6 junction from a minor road or cycleway/path (way:coming_from_lowprio)."
+                onChange={(v) => handleAxisChange('crossingClass6Cost', v)}
+              />
+            </div>
+          </details>
+
           <div className="pe-group-banner pe-group-d">
             <span className="pe-group-pill">C</span>
             <div className="pe-group-text">
@@ -1973,10 +2160,10 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             </div>
           </div>
 
-          {/* Section 9: Rider & Bike Physics */}
+          {/* Section 11: Rider & Bike Physics */}
           <details className="pe-section">
             <summary className="pe-section-summary">
-              <span>10. Rider &amp; Bike Physics</span>
+              <span>11. Rider &amp; Bike Physics</span>
               <span className="pe-section-badge">Speed &amp; Time</span>
             </summary>
             <div className="pe-section-content">
@@ -2117,5 +2304,6 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
         </div>
       </div>
     </div>
+    </SliderDragContext.Provider>
   );
 };

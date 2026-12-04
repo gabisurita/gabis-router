@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   generateBrfFromAxes,
   normalizeProfileAxes,
+  snapSliderValue,
   TEMPLATE_PRESETS,
   type BaseTemplateId,
 } from '../src/utils/profile-editor.ts';
@@ -174,6 +175,8 @@ test('generateBrfFromAxes disables entire sections when section switches are fal
     enableEnvironmentPenalties: false,
     considerElevation: false,
     enableTurnPenalties: false,
+    enableCrossingPenalties: false,
+    enableTurnAcrossTraffic: false,
   };
 
   const brf = generateBrfFromAxes(base, { name: 'Minimalist' });
@@ -184,12 +187,55 @@ test('generateBrfFromAxes disables entire sections when section switches are fal
   assert.ok(brf.includes('assign lit_penalty =\n  0.0'));
   assert.ok(brf.includes('assign no_forest_penalty =\n   0.0'));
   assert.ok(brf.includes('assign consider_elevation       = false'));
+  assert.ok(brf.includes('assign consider_crossing            = false'));
+  assert.ok(brf.includes('assign cost_ToRight_from_H_class6   = 0'));
   assert.ok(brf.includes('assign turncost = 0'));
+  assert.ok(brf.includes('assign crossing_node_cost =\n    0'));
   assert.ok(
     brf.includes(
       'switch or highway=traffic_signals and highway=crossing crossing=traffic_signals 0',
     ),
   );
+
+  const onlyRightTurnOff = generateBrfFromAxes({
+    ...TEMPLATE_PRESETS['gabis-safe-road'].axes,
+    enableTurnAcrossTraffic: false,
+  });
+  assert.ok(onlyRightTurnOff.includes('assign consider_crossing            = false'));
+  assert.ok(onlyRightTurnOff.includes('assign cost_ToRight_from_H_class6   = 0'));
+  assert.ok(onlyRightTurnOff.includes('else 120'));
+
+  const parentTurnOff = generateBrfFromAxes({
+    ...TEMPLATE_PRESETS['gabis-safe-road'].axes,
+    enableTurnPenalties: false,
+    enableTurnAcrossTraffic: true,
+  });
+  assert.ok(parentTurnOff.includes('assign consider_crossing            = false'));
+  assert.ok(parentTurnOff.includes('assign cost_ToRight_from_H_class6   = 0'));
+});
+
+test('normalizeProfileAxes inherits legacy enableTurnPenalties for crossing and right-turn toggles', () => {
+  const migrated = normalizeProfileAxes({ enableTurnPenalties: false }, 'gabis-safe-road');
+  assert.equal(migrated.enableTurnPenalties, false);
+  assert.equal(migrated.enableCrossingPenalties, false);
+  assert.equal(migrated.enableTurnAcrossTraffic, false);
+
+  const independent = normalizeProfileAxes(
+    { enableTurnPenalties: false, enableTurnAcrossTraffic: true },
+    'gabis-safe-road',
+  );
+  assert.equal(independent.enableTurnPenalties, false);
+  assert.equal(independent.enableCrossingPenalties, false);
+  assert.equal(independent.enableTurnAcrossTraffic, true);
+});
+
+test('snapSliderValue clamps and snaps cleanly across integer and decimal steps', () => {
+  assert.equal(snapSliderValue(123, 0, 300, 10), 120);
+  assert.equal(snapSliderValue(-20, 0, 300, 10), 0);
+  assert.equal(snapSliderValue(999, 0, 300, 10), 300);
+  assert.equal(snapSliderValue(0.30000000000000004, 0, 20, 0.1), 0.3);
+  assert.equal(snapSliderValue(0.0104, 0.004, 0.025, 0.001), 0.01);
+  assert.equal(snapSliderValue(Number.NaN, 50, 350, 5), 50);
 });
 
 test('all tag=value lookups in generated BRF profiles exist in public/profiles/lookups.dat', () => {

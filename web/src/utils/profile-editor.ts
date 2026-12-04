@@ -106,18 +106,20 @@ export interface ProfileAxes {
   trafficSignalCost: number; // 0 to 300 m
   stopGiveWayCost: number; // 0 to 300 m (highway=stop|give_way|mini_roundabout)
   roadTransitionCost: number; // 0 to 300 m (initialclassifier + initialcost road tier switch)
-  crossingClass1Cost: number; // 0 to 500 m (estimated_crossing_class=1 when coming_from_lowprio)
-  crossingClass2Cost: number; // 0 to 500 m (estimated_crossing_class=2)
-  crossingClass3Cost: number; // 0 to 500 m (estimated_crossing_class=3)
-  crossingClass4Cost: number; // 0 to 500 m (estimated_crossing_class=4)
-  crossingClass5Cost: number; // 0 to 500 m (estimated_crossing_class=5)
-  crossingClass6Cost: number; // 0 to 500 m (estimated_crossing_class=6)
-  turnAcrossTrafficClass1Cost: number; // 0 to 500 m (cost_ToRight_from_H_class1)
-  turnAcrossTrafficClass2Cost: number; // 0 to 500 m (cost_ToRight_from_H_class2)
-  turnAcrossTrafficClass3Cost: number; // 0 to 500 m (cost_ToRight_from_H_class3)
-  turnAcrossTrafficClass4Cost: number; // 0 to 500 m (cost_ToRight_from_H_class4)
-  turnAcrossTrafficClass5Cost: number; // 0 to 500 m (cost_ToRight_from_H_class5)
-  turnAcrossTrafficClass6Cost: number; // 0 to 500 m (cost_ToRight_from_H_class6)
+  enableCrossingPenalties: boolean;
+  crossingClass1Cost: number; // 0 to 1000 m (estimated_crossing_class=1 when coming_from_lowprio)
+  crossingClass2Cost: number; // 0 to 1000 m (estimated_crossing_class=2)
+  crossingClass3Cost: number; // 0 to 1000 m (estimated_crossing_class=3)
+  crossingClass4Cost: number; // 0 to 1000 m (estimated_crossing_class=4)
+  crossingClass5Cost: number; // 0 to 1000 m (estimated_crossing_class=5)
+  crossingClass6Cost: number; // 0 to 1000 m (estimated_crossing_class=6)
+  enableTurnAcrossTraffic: boolean;
+  turnAcrossTrafficClass1Cost: number; // 0 to 400 m (cost_ToRight_from_H_class1)
+  turnAcrossTrafficClass2Cost: number; // 0 to 400 m (cost_ToRight_from_H_class2)
+  turnAcrossTrafficClass3Cost: number; // 0 to 400 m (cost_ToRight_from_H_class3)
+  turnAcrossTrafficClass4Cost: number; // 0 to 400 m (cost_ToRight_from_H_class4)
+  turnAcrossTrafficClass5Cost: number; // 0 to 400 m (cost_ToRight_from_H_class5)
+  turnAcrossTrafficClass6Cost: number; // 0 to 400 m (cost_ToRight_from_H_class6)
   wrongWayPenalty: number; // +0 to +100 per metre (fallback onewaypenalty on counter-flow one-ways)
   dismountNodeCost: number; // 0 to 300 m
   allowSteps: boolean;
@@ -247,12 +249,14 @@ export const TEMPLATE_PRESETS: Record<
       trafficSignalCost: 20,
       stopGiveWayCost: 15,
       roadTransitionCost: 20,
+      enableCrossingPenalties: true,
       crossingClass1Cost: 15,
       crossingClass2Cost: 30,
       crossingClass3Cost: 60,
       crossingClass4Cost: 90,
       crossingClass5Cost: 130,
       crossingClass6Cost: 10000,
+      enableTurnAcrossTraffic: true,
       turnAcrossTrafficClass1Cost: 15,
       turnAcrossTrafficClass2Cost: 35,
       turnAcrossTrafficClass3Cost: 65,
@@ -367,12 +371,14 @@ export const TEMPLATE_PRESETS: Record<
       trafficSignalCost: 20,
       stopGiveWayCost: 180,
       roadTransitionCost: 30,
+      enableCrossingPenalties: true,
       crossingClass1Cost: 0,
       crossingClass2Cost: 0,
       crossingClass3Cost: 0,
       crossingClass4Cost: 100,
       crossingClass5Cost: 140,
       crossingClass6Cost: 10000,
+      enableTurnAcrossTraffic: true,
       turnAcrossTrafficClass1Cost: 0,
       turnAcrossTrafficClass2Cost: 0,
       turnAcrossTrafficClass3Cost: 0,
@@ -487,12 +493,14 @@ export const TEMPLATE_PRESETS: Record<
       trafficSignalCost: 20,
       stopGiveWayCost: 10,
       roadTransitionCost: 15,
+      enableCrossingPenalties: true,
       crossingClass1Cost: 15,
       crossingClass2Cost: 30,
       crossingClass3Cost: 50,
       crossingClass4Cost: 80,
       crossingClass5Cost: 110,
       crossingClass6Cost: 10000,
+      enableTurnAcrossTraffic: true,
       turnAcrossTrafficClass1Cost: 15,
       turnAcrossTrafficClass2Cost: 30,
       turnAcrossTrafficClass3Cost: 50,
@@ -542,6 +550,12 @@ export function normalizeProfileAxes(
     merged.forestClass5Penalty = Number((legacyNoForest * 0.1).toFixed(2));
     merged.forestClass6Penalty = 0.0;
   }
+  if (raw.enableCrossingPenalties === undefined && typeof raw.enableTurnPenalties === 'boolean') {
+    merged.enableCrossingPenalties = raw.enableTurnPenalties;
+  }
+  if (raw.enableTurnAcrossTraffic === undefined && typeof raw.enableTurnPenalties === 'boolean') {
+    merged.enableTurnAcrossTraffic = raw.enableTurnPenalties;
+  }
   for (const key of Object.keys(defaults) as Array<keyof ProfileAxes>) {
     const val = raw[key];
     if (typeof val === typeof defaults[key]) {
@@ -549,6 +563,18 @@ export function normalizeProfileAxes(
     }
   }
   return merged;
+}
+
+export function snapSliderValue(raw: number, min: number, max: number, step: number): number {
+  if (!Number.isFinite(raw)) return min;
+  const clamped = Math.min(max, Math.max(min, raw));
+  if (!(step > 0)) return clamped;
+  const snapped = min + Math.round((clamped - min) / step) * step;
+  const stepStr = String(step);
+  const dotIdx = stepStr.indexOf('.');
+  const decimals = dotIdx === -1 ? 0 : stepStr.length - dotIdx - 1;
+  const rounded = Number(snapped.toFixed(decimals));
+  return Math.min(max, Math.max(min, rounded));
 }
 
 function fmtNum(n: number): string {
@@ -568,6 +594,8 @@ function fmtNodeCost(n: number): string {
 export function generateBrfFromAxes(axes: ProfileAxes, meta?: { name?: string; summary?: string }): string {
   const title = meta?.name || 'Custom Cycling Profile';
   const desc = meta?.summary || "Generated by Gabi's Router Profile Editor.";
+  const useTurnAcrossTraffic =
+    axes.enableTurnPenalties !== false && axes.enableTurnAcrossTraffic !== false;
 
   return `#
 # "${title}"
@@ -615,15 +643,15 @@ assign correctMisplacedViaPointsDistance = 400
 assign processUnusedTags            = false
 
 # Crossing & oncoming-turn parameters (UK left-hand traffic: right turn crosses oncoming lane)
-assign consider_crossing            = ${axes.enableTurnPenalties !== false}
+assign consider_crossing            = ${useTurnAcrossTraffic}
 assign crossing_Prio_H              = 21
 assign crossing_Prio_L              = 20
-assign cost_ToRight_from_H_class1   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass1Cost : 0)}
-assign cost_ToRight_from_H_class2   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass2Cost : 0)}
-assign cost_ToRight_from_H_class3   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass3Cost : 0)}
-assign cost_ToRight_from_H_class4   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass4Cost : 0)}
-assign cost_ToRight_from_H_class5   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass5Cost : 0)}
-assign cost_ToRight_from_H_class6   = ${fmtNum(axes.enableTurnPenalties !== false ? axes.turnAcrossTrafficClass6Cost : 0)}
+assign cost_ToRight_from_H_class1   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass1Cost : 0)}
+assign cost_ToRight_from_H_class2   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass2Cost : 0)}
+assign cost_ToRight_from_H_class3   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass3Cost : 0)}
+assign cost_ToRight_from_H_class4   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass4Cost : 0)}
+assign cost_ToRight_from_H_class5   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass5Cost : 0)}
+assign cost_ToRight_from_H_class6   = ${fmtNum(useTurnAcrossTraffic ? axes.turnAcrossTrafficClass6Cost : 0)}
 
 
 ---context:way   # following code refers to way-tags
@@ -1020,7 +1048,7 @@ assign signal_or_stop_cost =
 
 assign crossing_node_cost =
     ${
-      axes.enableTurnPenalties !== false
+      axes.enableCrossingPenalties !== false
         ? `switch way:coming_from_lowprio
       switch estimated_crossing_class=1 ${fmtNodeCost(axes.crossingClass1Cost)}
       switch estimated_crossing_class=2 ${fmtNodeCost(axes.crossingClass2Cost)}
