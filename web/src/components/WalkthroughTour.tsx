@@ -1,0 +1,485 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  clampSpotlightRect,
+  computeWalkthroughCardLayout,
+  WALKTHROUGH_DESKTOP_CARD_WIDTH,
+  WALKTHROUGH_STEPS,
+  type RectBox,
+  type WalkthroughStep,
+} from '../utils/walkthrough.ts';
+import { Icon } from './common/Icon.tsx';
+import { WalkthroughDemo } from './WalkthroughDemos.tsx';
+
+interface WalkthroughTourProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onPrepareStep?: (step: WalkthroughStep) => void;
+  hasRoute?: boolean;
+  isRouting?: boolean;
+  routingStatus?: string;
+  layoutTrigger?: string;
+}
+
+function readViewport(): { width: number; height: number } {
+  if (typeof window === 'undefined') return { width: 1280, height: 800 };
+  const root = document.getElementById('root');
+  return {
+    width: root?.clientWidth || window.innerWidth,
+    height: root?.clientHeight || window.innerHeight,
+  };
+}
+
+function findVisibleTargetRect(
+  selector: string | undefined,
+  viewport: { width: number; height: number },
+  padding: number,
+  scrollIntoView: boolean,
+): RectBox | null {
+  if (!selector || typeof document === 'undefined') return null;
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) return null;
+
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    return null;
+  }
+
+  if (scrollIntoView) {
+    try {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } catch {
+      // Ignore scroll errors on detached nodes
+    }
+  }
+
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  if (
+    rect.right <= 0 ||
+    rect.bottom <= 0 ||
+    rect.left >= viewport.width ||
+    rect.top >= viewport.height
+  ) {
+    return null;
+  }
+
+  return clampSpotlightRect(
+    {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    },
+    viewport,
+    padding,
+  );
+}
+
+function measureSidebarWidth(): number {
+  if (typeof document === 'undefined') return 0;
+  const el = document.getElementById('controls');
+  if (!el) return 0;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 ? rect.width : 0;
+}
+
+export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
+  isOpen,
+  onClose,
+  onPrepareStep,
+  hasRoute = false,
+  isRouting = false,
+  routingStatus,
+  layoutTrigger = '',
+}) => {
+  const [stepIndex, setStepIndex] = useState(0);
+  const [direction, setDirection] = useState<'next' | 'prev'>('next');
+  const [viewport, setViewport] = useState(readViewport);
+  const [spotlightRect, setSpotlightRect] = useState<RectBox | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(0);
+  const [cardSize, setCardSize] = useState({ width: WALKTHROUGH_DESKTOP_CARD_WIDTH, height: 430 });
+  const [transitionsEnabled, setTransitionsEnabled] = useState(false);
+
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const nextBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onPrepareStepRef = useRef(onPrepareStep);
+  onPrepareStepRef.current = onPrepareStep;
+
+  const totalSteps = WALKTHROUGH_STEPS.length;
+  const step = WALKTHROUGH_STEPS[stepIndex] ?? WALKTHROUGH_STEPS[0];
+  const isFirst = stepIndex === 0;
+  const isLast = stepIndex === totalSteps - 1;
+
+  // Reset to step 0 when opened
+  useEffect(() => {
+    if (!isOpen) {
+      setTransitionsEnabled(false);
+      return;
+    }
+    setStepIndex(0);
+    setDirection('next');
+  }, [isOpen]);
+
+  const measureCurrentStep = useCallback(
+    (scrollIntoView: boolean) => {
+      const vp = readViewport();
+      setViewport(vp);
+      setSidebarWidth(measureSidebarWidth());
+      const card = cardRef.current;
+      if (card) {
+        const cr = card.getBoundingClientRect();
+        if (cr.width > 0 && cr.height > 0) {
+          setCardSize((prev) =>
+            Math.abs(prev.width - cr.width) < 1 && Math.abs(prev.height - cr.height) < 1
+              ? prev
+              : { width: cr.width, height: cr.height },
+          );
+        }
+      }
+      const rect = findVisibleTargetRect(
+        step.targetSelector,
+        vp,
+        step.spotlightPadding ?? 8,
+        scrollIntoView,
+      );
+      setSpotlightRect(rect);
+    },
+    [step],
+  );
+
+  // Prepare panels and sample route for the active step
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    onPrepareStepRef.current?.(step);
+  }, [isOpen, step]);
+
+  // Measure target geometry whenever the step or live route layout updates
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    measureCurrentStep(true);
+
+    const raf1 = requestAnimationFrame(() => {
+      measureCurrentStep(true);
+      requestAnimationFrame(() => {
+        setTransitionsEnabled(true);
+      });
+    });
+    const t1 = window.setTimeout(() => measureCurrentStep(false), 185);
+    const t2 = window.setTimeout(() => measureCurrentStep(false), 360);
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isOpen, step, layoutTrigger, measureCurrentStep]);
+
+  // Track viewport resize, scrolling, DOM mutations, and live target/card size changes
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let rafPending: number | null = null;
+    const scheduleMeasure = () => {
+      if (rafPending !== null) return;
+      rafPending = requestAnimationFrame(() => {
+        rafPending = null;
+        measureCurrentStep(false);
+      });
+    };
+
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('scroll', scheduleMeasure, true);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        const card = cardRef.current;
+        if (card) {
+          const r = card.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            setCardSize((prev) =>
+              Math.abs(prev.width - r.width) < 1 && Math.abs(prev.height - r.height) < 1
+                ? prev
+                : { width: r.width, height: r.height },
+            );
+          }
+        }
+        scheduleMeasure();
+      });
+      if (cardRef.current) ro.observe(cardRef.current);
+      const controlsEl = document.getElementById('controls');
+      if (controlsEl) ro.observe(controlsEl);
+      const routeInfoEl = document.getElementById('route-info');
+      if (routeInfoEl) ro.observe(routeInfoEl);
+      if (step.targetSelector) {
+        const targetEl = document.querySelector<HTMLElement>(step.targetSelector);
+        if (targetEl && targetEl !== controlsEl && targetEl !== routeInfoEl) {
+          ro.observe(targetEl);
+        }
+      }
+    }
+
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      const routeInfoEl = document.getElementById('route-info');
+      if (routeInfoEl) {
+        mo = new MutationObserver(scheduleMeasure);
+        mo.observe(routeInfoEl, { childList: true, subtree: true, attributes: true });
+      }
+    }
+
+    return () => {
+      if (rafPending !== null) cancelAnimationFrame(rafPending);
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('scroll', scheduleMeasure, true);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [isOpen, step, layoutTrigger, measureCurrentStep]);
+
+  // Focus primary action when opening
+  useEffect(() => {
+    if (!isOpen) return;
+    const raf = requestAnimationFrame(() => {
+      nextBtnRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen]);
+
+  const handleGoToStep = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(totalSteps - 1, nextIdx));
+      if (clamped === stepIndex) return;
+      setDirection(clamped > stepIndex ? 'next' : 'prev');
+      setStepIndex(clamped);
+    },
+    [stepIndex, totalSteps],
+  );
+
+  const handleNext = useCallback(() => {
+    if (isLast) {
+      onClose();
+    } else {
+      setDirection('next');
+      setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
+    }
+  }, [isLast, onClose, totalSteps]);
+
+  const handlePrev = useCallback(() => {
+    if (!isFirst) {
+      setDirection('prev');
+      setStepIndex((i) => Math.max(0, i - 1));
+    }
+  }, [isFirst]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        handlePrev();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, onClose, handleNext, handlePrev]);
+
+  const layout = useMemo(
+    () =>
+      computeWalkthroughCardLayout({
+        viewport,
+        targetRect: spotlightRect,
+        preferredPlacement: step.preferredPlacement,
+        cardSize: {
+          width: viewport.width > 860 ? WALKTHROUGH_DESKTOP_CARD_WIDTH : cardSize.width,
+          height: cardSize.height,
+        },
+        sidebarWidth,
+      }),
+    [viewport, spotlightRect, step.preferredPlacement, cardSize, sidebarWidth],
+  );
+
+  if (!isOpen) return null;
+
+  const spotlightStyle: React.CSSProperties = spotlightRect
+    ? {
+        left: `${spotlightRect.left}px`,
+        top: `${spotlightRect.top}px`,
+        width: `${spotlightRect.width}px`,
+        height: `${spotlightRect.height}px`,
+      }
+    : {
+        left: `${layout.left + layout.width / 2}px`,
+        top: `${layout.top + cardSize.height / 2}px`,
+        width: '0px',
+        height: '0px',
+      };
+
+  const arrowStyle: React.CSSProperties | undefined =
+    layout.arrowSide === 'left' || layout.arrowSide === 'right'
+      ? { top: `${layout.arrowOffset}px` }
+      : layout.arrowSide === 'top' || layout.arrowSide === 'bottom'
+        ? { left: `${layout.arrowOffset}px` }
+        : undefined;
+
+  const showSampleLoading = Boolean(step.demonstratesRoute && isRouting && !hasRoute);
+  const nextLabel = isLast
+    ? 'Start planning'
+    : isFirst && !hasRoute && step.downloadConsentNote
+      ? 'Continue'
+      : 'Next';
+
+  return (
+    <div
+      id="walkthrough-overlay"
+      className={`wt-overlay ${transitionsEnabled ? 'wt-animated' : ''}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        className={`wt-spotlight ${spotlightRect ? 'has-target' : 'no-target'}`}
+        style={spotlightStyle}
+        aria-hidden="true"
+      />
+
+      <div
+        ref={cardRef}
+        id="walkthrough-card"
+        className="wt-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="walkthrough-title"
+        aria-describedby="walkthrough-desc"
+        style={{
+          width: `${layout.width}px`,
+          transform: `translate3d(${layout.left}px, ${layout.top}px, 0)`,
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {layout.arrowSide !== 'none' && (
+          <span
+            className={`wt-card-arrow wt-arrow-${layout.arrowSide}`}
+            style={arrowStyle}
+            aria-hidden="true"
+          />
+        )}
+
+        <div className="wt-card-top">
+          <div className="wt-step-meta">
+            <span className="wt-step-count">
+              {stepIndex + 1} / {totalSteps}
+            </span>
+            <div className="wt-step-dots" role="tablist" aria-label="Walkthrough steps">
+              {WALKTHROUGH_STEPS.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === stepIndex}
+                  aria-label={`Step ${idx + 1}: ${s.title}`}
+                  title={s.title}
+                  className={`wt-step-dot ${idx === stepIndex ? 'active' : ''} ${idx < stepIndex ? 'done' : ''}`}
+                  onClick={() => handleGoToStep(idx)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <button
+            id="btn-walkthrough-close"
+            type="button"
+            className="wt-close-btn"
+            aria-label="Close walkthrough"
+            title="Close (Esc)"
+            onClick={onClose}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+
+        <div key={`${step.id}-${direction}`} className={`wt-step-content wt-enter-${direction}`}>
+          <div className="wt-demo-stage">
+            <WalkthroughDemo stepId={step.id} />
+          </div>
+
+          <div className="wt-copy">
+            {showSampleLoading ? (
+              <span className="wt-missing-note wt-loading-note" role="status" aria-live="polite">
+                <span className="status-spinner status-spinner-sm" aria-hidden="true" />
+                <span>{routingStatus || 'Loading sample route...'}</span>
+              </span>
+            ) : (
+              step.missingTargetNote &&
+              !spotlightRect && <span className="wt-missing-note">{step.missingTargetNote}</span>
+            )}
+            <h3 id="walkthrough-title">{step.title}</h3>
+            <p id="walkthrough-desc">{step.body}</p>
+            {step.regionNotice && (
+              <div className="wt-region-notice">
+                <Icon name="info" size={14} className="wt-region-notice-icon" />
+                <div className="wt-region-notice-text">
+                  <span>{step.regionNotice}</span>
+                  {!hasRoute && step.downloadConsentNote && (
+                    <strong> {step.downloadConsentNote}</strong>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="wt-footer">
+          <div className="wt-footer-left">
+            {!isLast ? (
+              <button
+                id="btn-walkthrough-skip"
+                type="button"
+                className="wt-skip-btn"
+                onClick={onClose}
+              >
+                Skip tour
+              </button>
+            ) : (
+              <span className="wt-reopen-hint">Reopen anytime via ?</span>
+            )}
+          </div>
+
+          <div className="wt-footer-actions">
+            {!isFirst && (
+              <button
+                id="btn-walkthrough-prev"
+                type="button"
+                className="btn btn-outline btn-action-compact wt-nav-btn"
+                onClick={handlePrev}
+              >
+                Back
+              </button>
+            )}
+            <button
+              ref={nextBtnRef}
+              id="btn-walkthrough-next"
+              type="button"
+              className="btn btn-primary btn-action-compact wt-nav-btn"
+              onClick={handleNext}
+            >
+              {nextLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -12,6 +12,7 @@ interface HeaderProps {
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   onOpenSettings: () => void;
+  onOpenWalkthrough: () => void;
   onOpenAbout: () => void;
 }
 
@@ -25,6 +26,7 @@ export const Header: React.FC<HeaderProps> = ({
   isCollapsed,
   onToggleCollapse,
   onOpenSettings,
+  onOpenWalkthrough,
   onOpenAbout,
 }) => {
   const profileMeta = PROFILE_INFO[profile];
@@ -94,6 +96,19 @@ export const Header: React.FC<HeaderProps> = ({
             }}
           >
             <Icon name="settings" size={15} />
+          </button>
+          <button
+            id="btn-help"
+            type="button"
+            className="collapse-btn"
+            title="Feature walkthrough"
+            aria-label="Feature walkthrough"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenWalkthrough();
+            }}
+          >
+            <Icon name="help" size={15} />
           </button>
           <button
             id="btn-about"

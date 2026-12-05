@@ -43,6 +43,7 @@ interface ControlsPanelProps {
   }) => boolean;
   routeLibraryNode?: React.ReactNode;
   onOpenSettings: () => void;
+  onOpenWalkthrough: () => void;
   onOpenAbout: () => void;
   getMapCenter?: () => { lat: number; lon: number };
   onFlyTo?: (lon: number, lat: number) => void;
@@ -64,6 +65,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   onSaveCurrentRoute,
   routeLibraryNode,
   onOpenSettings,
+  onOpenWalkthrough,
   onOpenAbout,
   getMapCenter,
   onFlyTo,
@@ -260,6 +262,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
           isCollapsed={isCollapsed}
           onToggleCollapse={onToggleCollapse}
           onOpenSettings={onOpenSettings}
+          onOpenWalkthrough={onOpenWalkthrough}
           onOpenAbout={onOpenAbout}
         />
 

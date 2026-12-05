@@ -43,6 +43,8 @@ export interface McpUiControls {
   setIsSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   isAboutOpen: boolean;
   setIsAboutOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  isWalkthroughOpen: boolean;
+  setIsWalkthroughOpen: React.Dispatch<React.SetStateAction<boolean>>;
   hoverPosition: { lat: number; lon: number } | null;
   setHoverPosition: React.Dispatch<React.SetStateAction<{ lat: number; lon: number } | null>>;
   segmentHighlight: SegmentHighlight | null;
@@ -207,6 +209,7 @@ function buildStateSnapshot(ctx: McpBridgeContext) {
       isRouteInfoCollapsed: ctx.ui.isRouteInfoCollapsed,
       isSettingsOpen: ctx.ui.isSettingsOpen,
       isAboutOpen: ctx.ui.isAboutOpen,
+      isWalkthroughOpen: ctx.ui.isWalkthroughOpen,
       hoverPosition: ctx.ui.hoverPosition,
       hasSegmentHighlight: Boolean(ctx.ui.segmentHighlight),
       units: ctx.settings.units,
@@ -892,6 +895,11 @@ async function handleMcpCommand(payload: {
           break;
         case 'toggle_about':
           cur.ui.setIsAboutOpen((prev) => (typeof args.open === 'boolean' ? args.open : !prev));
+          break;
+        case 'toggle_walkthrough':
+          cur.ui.setIsWalkthroughOpen((prev) =>
+            typeof args.open === 'boolean' ? args.open : !prev,
+          );
           break;
         case 'set_settings':
           if (args.units) cur.settings.changeUnits(args.units as Units);

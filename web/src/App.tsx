@@ -42,6 +42,13 @@ import { RouteLibraryPanel, type RouteLibraryTab } from './components/RouteLibra
 import { RouteInfoDrawer } from './components/RouteInfoDrawer.tsx';
 import { SettingsSection } from './components/SettingsSection.tsx';
 import { AboutModal } from './components/AboutModal.tsx';
+import { WalkthroughTour } from './components/WalkthroughTour.tsx';
+import {
+  markWalkthroughSeen,
+  shouldAutoStartWalkthrough,
+  WALKTHROUGH_DEMO_WAYPOINTS,
+  type WalkthroughStep,
+} from './utils/walkthrough.ts';
 import { useRouting } from './hooks/useRouting.ts';
 import { useRobustness } from './hooks/useRobustness.ts';
 import { useOffline } from './hooks/useOffline.ts';
@@ -139,6 +146,18 @@ export const App: React.FC = () => {
   const [isRouteInfoCollapsed, setIsRouteInfoCollapsed] = useState<boolean>(isMobile);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
+  const [isWalkthroughOpen, setIsWalkthroughOpen] = useState<boolean>(false);
+  const preWalkthroughUiRef = useRef<{
+    controlsCollapsed: boolean;
+    profileEditorOpen: boolean;
+    routeLibraryOpen: boolean;
+    routeInfoCollapsed: boolean;
+    hadRouteBeforeTour: boolean;
+  } | null>(null);
+  const walkthroughDemoActiveRef = useRef<boolean>(false);
+  const hasAnyWaypointsRef = useRef<boolean>(false);
+  hasAnyWaypointsRef.current = routing.slots.some((s) => s.waypoints.length > 0);
+  const walkthroughAutoTimerRef = useRef<number | null>(null);
   const [hoverPosition, setHoverPosition] = useState<{ lat: number; lon: number } | null>(null);
   const [segmentHighlight, setSegmentHighlight] = useState<SegmentHighlight | null>(null);
   const [editingWaypointIndex, setEditingWaypointIndex] = useState<number | null>(null);
@@ -802,6 +821,108 @@ export const App: React.FC = () => {
     mapInstanceRef.current = map;
   }, []);
 
+  const cancelWalkthroughAutoStart = useCallback(() => {
+    if (walkthroughAutoTimerRef.current !== null) {
+      window.clearTimeout(walkthroughAutoTimerRef.current);
+      walkthroughAutoTimerRef.current = null;
+    }
+  }, []);
+
+  const handleOpenWalkthrough = useCallback(() => {
+    cancelWalkthroughAutoStart();
+    if (!isWalkthroughOpen) {
+      preWalkthroughUiRef.current = {
+        controlsCollapsed: isControlsCollapsed,
+        profileEditorOpen: isProfileEditorOpen,
+        routeLibraryOpen: isRouteLibraryOpen,
+        routeInfoCollapsed: isRouteInfoCollapsed,
+        hadRouteBeforeTour: hasAnyWaypointsRef.current,
+      };
+      walkthroughDemoActiveRef.current = false;
+    }
+    setIsSettingsOpen(false);
+    setIsAboutOpen(false);
+    setIsProfileEditorOpen(false);
+    setHoveredLibraryRoute(null);
+    setIsRouteLibraryOpen(false);
+    setIsWalkthroughOpen(true);
+  }, [
+    cancelWalkthroughAutoStart,
+    isWalkthroughOpen,
+    isControlsCollapsed,
+    isProfileEditorOpen,
+    isRouteLibraryOpen,
+    isRouteInfoCollapsed,
+  ]);
+
+  const handleCloseWalkthrough = useCallback(() => {
+    markWalkthroughSeen();
+    setIsWalkthroughOpen(false);
+    const saved = preWalkthroughUiRef.current;
+    preWalkthroughUiRef.current = null;
+    if (walkthroughDemoActiveRef.current) {
+      walkthroughDemoActiveRef.current = false;
+      routing.setWaypoints([], false, false);
+    }
+    if (saved) {
+      setIsControlsCollapsed(saved.controlsCollapsed);
+      setIsProfileEditorOpen(saved.profileEditorOpen);
+      setIsRouteLibraryOpen(saved.routeLibraryOpen);
+      setIsRouteInfoCollapsed(saved.routeInfoCollapsed);
+    }
+  }, [routing]);
+
+  const handlePrepareWalkthroughStep = useCallback(
+    (step: WalkthroughStep) => {
+      if (step.demonstratesRoute) {
+        const canLoadDemo = !(offline.isOfflineMode && !offline.bundleStatus.ready);
+        if (
+          canLoadDemo &&
+          !preWalkthroughUiRef.current?.hadRouteBeforeTour &&
+          !walkthroughDemoActiveRef.current
+        ) {
+          walkthroughDemoActiveRef.current = true;
+          routing.setWaypoints(
+            WALKTHROUGH_DEMO_WAYPOINTS.map((wp) => ({ ...wp })),
+            false,
+            true,
+          );
+        }
+        setIsRouteInfoCollapsed(false);
+      }
+
+      if (step.requiresSidebarExpanded) {
+        setIsControlsCollapsed(false);
+        if (isMobileViewport()) {
+          setIsRouteInfoCollapsed(true);
+        }
+      } else if (step.collapseSidebarOnMobile && isMobileViewport()) {
+        setIsControlsCollapsed(true);
+      }
+    },
+    [offline.isOfflineMode, offline.bundleStatus.ready, routing],
+  );
+
+  useEffect(() => {
+    if (!shouldAutoStartWalkthrough()) return;
+    walkthroughAutoTimerRef.current = window.setTimeout(() => {
+      walkthroughAutoTimerRef.current = null;
+      if (!shouldAutoStartWalkthrough()) return;
+      preWalkthroughUiRef.current = {
+        controlsCollapsed: false,
+        profileEditorOpen: false,
+        routeLibraryOpen: false,
+        routeInfoCollapsed: isMobileViewport(),
+        hadRouteBeforeTour: hasAnyWaypointsRef.current,
+      };
+      walkthroughDemoActiveRef.current = false;
+      setIsWalkthroughOpen(true);
+    }, 380);
+    return () => {
+      cancelWalkthroughAutoStart();
+    };
+  }, [cancelWalkthroughAutoStart]);
+
   useMcpBridge({
     mapRef: mapInstanceRef,
     routing,
@@ -824,6 +945,8 @@ export const App: React.FC = () => {
       setIsSettingsOpen,
       isAboutOpen,
       setIsAboutOpen,
+      isWalkthroughOpen,
+      setIsWalkthroughOpen,
       hoverPosition,
       setHoverPosition,
       segmentHighlight,
@@ -924,8 +1047,15 @@ export const App: React.FC = () => {
             }}
           />
         }
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenAbout={() => setIsAboutOpen(true)}
+        onOpenSettings={() => {
+          cancelWalkthroughAutoStart();
+          setIsSettingsOpen(true);
+        }}
+        onOpenWalkthrough={handleOpenWalkthrough}
+        onOpenAbout={() => {
+          cancelWalkthroughAutoStart();
+          setIsAboutOpen(true);
+        }}
         getMapCenter={getMapCenter}
         onFlyTo={handleFlyTo}
         editingWaypointIndex={editingWaypointIndex}
@@ -1035,6 +1165,16 @@ export const App: React.FC = () => {
       />
 
       <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+
+      <WalkthroughTour
+        isOpen={isWalkthroughOpen}
+        onClose={handleCloseWalkthrough}
+        onPrepareStep={handlePrepareWalkthroughStep}
+        hasRoute={Boolean(routing.currentRoute)}
+        isRouting={routing.isRouting}
+        routingStatus={routing.status}
+        layoutTrigger={`${Boolean(routing.currentRoute)}:${routing.isRouting}:${isRouteInfoCollapsed}:${isControlsCollapsed}`}
+      />
     </PopoverProvider>
   );
 };
