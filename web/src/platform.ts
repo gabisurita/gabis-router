@@ -30,6 +30,15 @@ export function isNativePlatform(): boolean {
 }
 
 /**
+ * Returns true on touch-primary devices (phones, tablets, native Capacitor shells) where
+ * dragging waypoints or route lines directly on the map conflicts with pinch-zoom and panning.
+ */
+export function isTouchPrimaryDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return isNativePlatform() || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
+/**
  * Resolves the network URL used to download a 5°×5° `.rd5` routing segment.
  * Note: CacheStorage always keys segments under `/segments4/<id>.rd5` regardless of download URL.
  */

@@ -39,7 +39,7 @@ import {
   isTileStrictlyInsideSegment,
   segmentsForTile,
 } from '../segment-cache.ts';
-import { getMapTileDownloadUrl } from '../platform.ts';
+import { getMapTileDownloadUrl, isTouchPrimaryDevice } from '../platform.ts';
 import {
   showMenu,
   hideMenu,
@@ -395,6 +395,7 @@ export const MapView: React.FC<MapViewProps> = ({
   const hoverMarkerRef = useRef<maplibregl.Marker | null>(null);
   const draggingMarkerIndexRef = useRef<number | null>(null);
   const lastOpenedMarkerIndexRef = useRef<number | null>(null);
+  const canDragOnMapRef = useRef<boolean>(!isTouchPrimaryDevice());
 
   const waypointsRef = useRef(waypoints);
   waypointsRef.current = waypoints;
@@ -799,6 +800,51 @@ export const MapView: React.FC<MapViewProps> = ({
     map.on('moveend', emitViewport);
     emitViewport();
 
+    const cancelInsert = () => {
+      if (!insertDragRef.current) return;
+      insertDragRef.current.ghost?.remove();
+      insertDragRef.current = null;
+      map.getCanvas().style.cursor = '';
+    };
+
+    const findClosestRoute = (
+      lng: number,
+      lat: number,
+    ): { coords: number[][]; slotIdx: number } | undefined => {
+      let bestCoords: number[][] | undefined;
+      let bestSlotIdx = activeSlotIdxRef.current;
+      let bestDistSq = Infinity;
+      slotsRef.current.forEach((slot, slotIdx) => {
+        const coords = (
+          slot.route?.features[0]?.geometry as GeoJSON.LineString | undefined
+        )?.coordinates;
+        if (!coords || coords.length === 0) return;
+        const idx = nearestVertex(coords, lng, lat);
+        const dx = coords[idx][0] - lng;
+        const dy = coords[idx][1] - lat;
+        const dSq = dx * dx + dy * dy;
+        if (
+          dSq < bestDistSq ||
+          (Math.abs(dSq - bestDistSq) < 1e-12 && slotIdx === activeSlotIdxRef.current)
+        ) {
+          bestDistSq = dSq;
+          bestCoords = coords;
+          bestSlotIdx = slotIdx;
+        }
+      });
+      return bestCoords ? { coords: bestCoords, slotIdx: bestSlotIdx } : undefined;
+    };
+
+    const coarsePointerMq = window.matchMedia?.('(pointer: coarse)');
+    const syncPointerDragging = () => {
+      const canDrag = !isTouchPrimaryDevice();
+      canDragOnMapRef.current = canDrag;
+      if (!canDrag) cancelInsert();
+      markersRef.current.forEach((m) => m.setDraggable(canDrag));
+    };
+    syncPointerDragging();
+    coarsePointerMq?.addEventListener?.('change', syncPointerDragging);
+
     map.on('click', (e) => {
       if (
         draggingMarkerIndexRef.current !== null ||
@@ -849,6 +895,19 @@ export const MapView: React.FC<MapViewProps> = ({
           }
         }
       }
+      if (map.getLayer('route-hit')) {
+        const routeHits = map.queryRenderedFeatures(e.point, { layers: ['route-hit'] });
+        if (routeHits.length > 0) {
+          const found = findClosestRoute(e.lngLat.lng, e.lngLat.lat);
+          if (found && found.slotIdx !== activeSlotIdxRef.current) {
+            suppressClickUntilRef.current = performance.now() + 400;
+            clearSingleClick();
+            hideMenu();
+            onSelectActiveSlotRef.current?.(found.slotIdx);
+            return;
+          }
+        }
+      }
       clearSingleClick();
       singleClickTimer = setTimeout(() => {
         singleClickTimer = undefined;
@@ -892,27 +951,22 @@ export const MapView: React.FC<MapViewProps> = ({
       hideMenu();
     });
 
-    // Touch long-press
+    // Touch long-press and pinch-zoom click suppression
+    let multiTouchActive = false;
     map.on('touchstart', (e) => {
       clearSingleClick();
       cancelPress();
       if (e.points.length > 1 || (e.originalEvent.touches && e.originalEvent.touches.length > 1)) {
+        multiTouchActive = true;
         suppressClickUntilRef.current = performance.now() + 600;
-        if (insertDragRef.current) {
-          insertDragRef.current.ghost?.remove();
-          insertDragRef.current = null;
-          map.getCanvas().style.cursor = '';
-        }
+        cancelInsert();
         return;
       }
       if ((e.originalEvent.target as HTMLElement)?.closest('.wp-marker, .warning-map-marker')) return;
       const touch = e.originalEvent.touches[0];
       pressTimer = setTimeout(() => {
         suppressClickUntilRef.current = performance.now() + 500;
-        if (insertDragRef.current) {
-          insertDragRef.current.ghost?.remove();
-          insertDragRef.current = null;
-        }
+        cancelInsert();
         const p = { lat: e.lngLat.lat, lon: e.lngLat.lng };
         const avoidIdx = findAvoidAreaAt(p, e.point);
         if (avoidIdx !== -1) {
@@ -923,50 +977,28 @@ export const MapView: React.FC<MapViewProps> = ({
       }, LONG_PRESS_MS);
     });
 
-    map.on('touchmove', cancelPress);
-    map.on('touchend', cancelPress);
-    map.on('touchcancel', cancelPress);
-
-    const cancelInsert = () => {
-      if (!insertDragRef.current) return;
-      insertDragRef.current.ghost?.remove();
-      insertDragRef.current = null;
-      map.getCanvas().style.cursor = '';
-    };
-
-    const findClosestRoute = (
-      lng: number,
-      lat: number,
-    ): { coords: number[][]; slotIdx: number } | undefined => {
-      let bestCoords: number[][] | undefined;
-      let bestSlotIdx = activeSlotIdxRef.current;
-      let bestDistSq = Infinity;
-      slotsRef.current.forEach((slot, slotIdx) => {
-        const coords = (
-          slot.route?.features[0]?.geometry as GeoJSON.LineString | undefined
-        )?.coordinates;
-        if (!coords || coords.length === 0) return;
-        const idx = nearestVertex(coords, lng, lat);
-        const dx = coords[idx][0] - lng;
-        const dy = coords[idx][1] - lat;
-        const dSq = dx * dx + dy * dy;
-        if (
-          dSq < bestDistSq ||
-          (Math.abs(dSq - bestDistSq) < 1e-12 && slotIdx === activeSlotIdxRef.current)
-        ) {
-          bestDistSq = dSq;
-          bestCoords = coords;
-          bestSlotIdx = slotIdx;
+    const handleTouchEndOrCancel = (e: maplibregl.MapTouchEvent) => {
+      cancelPress();
+      if (multiTouchActive) {
+        suppressClickUntilRef.current = Math.max(
+          suppressClickUntilRef.current,
+          performance.now() + 450,
+        );
+        if (!e.originalEvent.touches || e.originalEvent.touches.length === 0) {
+          multiTouchActive = false;
         }
-      });
-      return bestCoords ? { coords: bestCoords, slotIdx: bestSlotIdx } : undefined;
+      }
     };
 
-    // Route dragging insert logic
-    const beginInsert = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+    map.on('touchmove', cancelPress);
+    map.on('touchend', handleTouchEndOrCancel);
+    map.on('touchcancel', handleTouchEndOrCancel);
+
+    // Route dragging insert logic (desktop mouse only; disabled on mobile/touch to avoid breaking pinch-zoom)
+    const beginInsert = (e: maplibregl.MapMouseEvent) => {
+      if (!canDragOnMapRef.current) return;
       if (draggingMarkerIndexRef.current !== null) return;
       const orig = e.originalEvent;
-      if ('touches' in orig && orig.touches.length > 1) return;
       if (orig instanceof MouseEvent && orig.button !== 0) return;
       if ((orig.target as HTMLElement)?.closest('.wp-marker, .warning-map-marker')) return;
       const found = findClosestRoute(e.lngLat.lng, e.lngLat.lat);
@@ -984,14 +1016,10 @@ export const MapView: React.FC<MapViewProps> = ({
       };
     };
 
-    const moveInsert = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+    const moveInsert = (e: maplibregl.MapMouseEvent) => {
       if (draggingMarkerIndexRef.current !== null) return;
       const drag = insertDragRef.current;
       if (!drag) return;
-      if ('touches' in e.originalEvent && e.originalEvent.touches.length > 1) {
-        cancelInsert();
-        return;
-      }
       if (!drag.hasDragged) {
         const dx = e.point.x - drag.startPoint.x;
         const dy = e.point.y - drag.startPoint.y;
@@ -1030,16 +1058,12 @@ export const MapView: React.FC<MapViewProps> = ({
     };
 
     map.on('mousedown', 'route-hit', beginInsert);
-    map.on('touchstart', 'route-hit', beginInsert);
     map.on('mousemove', moveInsert);
-    map.on('touchmove', moveInsert);
     map.on('mouseup', finishInsert);
-    map.on('touchend', finishInsert);
-    map.on('touchcancel', cancelInsert);
     window.addEventListener('mouseup', finishInsert);
 
     map.on('mouseenter', 'route-hit', () => {
-      if (draggingMarkerIndexRef.current === null) {
+      if (canDragOnMapRef.current && draggingMarkerIndexRef.current === null) {
         map.getCanvas().style.cursor = 'grab';
       }
     });
@@ -1113,6 +1137,7 @@ export const MapView: React.FC<MapViewProps> = ({
     canvasEl.addEventListener('mouseleave', clearMapBranchHover);
 
     return () => {
+      coarsePointerMq?.removeEventListener?.('change', syncPointerDragging);
       canvasEl.removeEventListener('mouseleave', clearMapBranchHover);
       window.removeEventListener('mouseup', finishInsert);
       markersRef.current.forEach((m) => m.remove());
@@ -1320,6 +1345,7 @@ export const MapView: React.FC<MapViewProps> = ({
         el.classList.add('maplibregl-marker', 'maplibregl-marker-anchor-center', 'wp-marker', kind);
         el.textContent = label;
         el.title = titleText;
+        existing.setDraggable(canDragOnMapRef.current);
         if (draggingMarkerIndexRef.current !== index) {
           existing.setLngLat([w.lon, w.lat]);
         }
@@ -1332,7 +1358,11 @@ export const MapView: React.FC<MapViewProps> = ({
       el.title = titleText;
 
       let wasDragged = false;
-      const marker = new maplibregl.Marker({ element: el, draggable: true, clickTolerance: 4 })
+      const marker = new maplibregl.Marker({
+        element: el,
+        draggable: canDragOnMapRef.current,
+        clickTolerance: 4,
+      })
         .setLngLat([w.lon, w.lat])
         .addTo(map);
 
@@ -1431,7 +1461,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (wasDragged) return;
+        if (wasDragged || performance.now() < suppressClickUntilRef.current) return;
         if (lastOpenedMarkerIndexRef.current === index && menuClosedWithin(250)) {
           lastOpenedMarkerIndexRef.current = null;
           return;

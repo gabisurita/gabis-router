@@ -1463,6 +1463,12 @@ textarea {
   z-index: 12;
 }
 
+@media (pointer: coarse) {
+  .wp-marker {
+    cursor: pointer;
+  }
+}
+
 .wp-badge.start,
 .wp-marker.start {
   background: #16a34a;
