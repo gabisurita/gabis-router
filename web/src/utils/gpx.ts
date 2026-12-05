@@ -1,4 +1,5 @@
 import { haversine } from './geo.ts';
+import type { LatLon, RouteResponse } from '../types.ts';
 
 export interface ComparedRoute {
   name: string;
@@ -142,6 +143,133 @@ function escapeXml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+export interface RawGpxTrackPoint {
+  lat: number;
+  lon: number;
+  ele?: number;
+  timeMs?: number;
+}
+
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Pure GPX point extractor (works in both Browser and Node without DOMParser).
+ * Preserves exact lat, lon, elevation, and timestamps from `<trkpt>`, `<rtept>`, or `<wpt>`.
+ */
+export function parseGpxPoints(xmlText: string): { name: string; points: RawGpxTrackPoint[] } {
+  const nameMatch =
+    /<trk[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i.exec(xmlText) ||
+    /<metadata[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i.exec(xmlText) ||
+    /<name>([\s\S]*?)<\/name>/i.exec(xmlText);
+  const name = nameMatch ? decodeXmlEntities(nameMatch[1].trim()) || 'Uploaded GPX' : 'Uploaded GPX';
+
+  for (const tag of ['trkpt', 'rtept', 'wpt'] as const) {
+    const pts: RawGpxTrackPoint[] = [];
+    const re = new RegExp(`<${tag}\\b([^>]*)(?:/>|>([\\s\\S]*?)</${tag}>)`, 'gi');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(xmlText)) !== null) {
+      const attrs = m[1] || '';
+      const body = m[2] || '';
+      const latM = /\blat\s*=\s*["']([^"']+)["']/i.exec(attrs);
+      const lonM = /\blon\s*=\s*["']([^"']+)["']/i.exec(attrs);
+      if (!latM || !lonM) continue;
+      const lat = Number(latM[1]);
+      const lon = Number(lonM[1]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+
+      const eleM = /<ele>([\s\S]*?)<\/ele>/i.exec(body);
+      const eleVal = eleM ? Number(eleM[1].trim()) : NaN;
+      const timeM = /<time>([\s\S]*?)<\/time>/i.exec(body);
+      const timeMs = timeM ? Date.parse(timeM[1].trim()) : NaN;
+
+      const pt: RawGpxTrackPoint = { lat, lon };
+      if (Number.isFinite(eleVal)) pt.ele = eleVal;
+      if (Number.isFinite(timeMs)) pt.timeMs = timeMs;
+      pts.push(pt);
+    }
+    if (pts.length >= 2) {
+      return { name, points: pts };
+    }
+  }
+
+  throw new Error('GPX contains fewer than 2 valid route points');
+}
+
+/**
+ * Loads an uploaded GPX track directly as a RouteResponse without rerouting,
+ * preserving exact geometry and elevation so `export(load(route))` reproduces the track identically.
+ */
+export function gpxToOriginalRoute(xmlText: string): {
+  name: string;
+  waypoints: LatLon[];
+  route: RouteResponse;
+} {
+  const { name, points } = parseGpxPoints(xmlText);
+  const coordinates: number[][] = [];
+  const eleSeries: number[] = [];
+  let totalDistM = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p.ele !== undefined) {
+      coordinates.push([p.lon, p.lat, p.ele]);
+      eleSeries.push(p.ele);
+    } else {
+      coordinates.push([p.lon, p.lat]);
+      eleSeries.push(eleSeries.length > 0 ? eleSeries[eleSeries.length - 1] : 0);
+    }
+    if (i > 0) {
+      totalDistM += haversine(points[i - 1].lat, points[i - 1].lon, p.lat, p.lon);
+    }
+  }
+
+  const { ascentM } = computeFilteredElevation(eleSeries);
+  const firstTime = points.find((p) => p.timeMs !== undefined)?.timeMs;
+  const lastTime = [...points].reverse().find((p) => p.timeMs !== undefined)?.timeMs;
+  const durationS =
+    firstTime !== undefined && lastTime !== undefined && lastTime > firstTime
+      ? Math.round((lastTime - firstTime) / 1000)
+      : Math.round(totalDistM / (15 / 3.6)); // 15 km/h fallback
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  const waypoints: LatLon[] = [
+    { lat: first.lat, lon: first.lon },
+    { lat: last.lat, lon: last.lon },
+  ];
+
+  const route: RouteResponse = {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {
+          'track-length': String(Math.round(totalDistM)),
+          'total-time': String(durationS),
+          cost: '0',
+          'filtered ascend': String(Math.round(ascentM)),
+          segments: [],
+          isRawOriginalGpx: true,
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates,
+        },
+      },
+    ],
+  };
+
+  return { name, waypoints, route };
 }
 
 export function routeToGpx(geojson: GeoJSON.FeatureCollection, trackName: string): string {

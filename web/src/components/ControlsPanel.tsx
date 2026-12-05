@@ -11,6 +11,7 @@ import {
   type LatLon,
   type ProfileName,
 } from '../types.ts';
+import { formatDistance } from '../format.ts';
 import { routeToGpx, downloadGpxFile } from '../utils/gpx.ts';
 import {
   isLoopCoordinates,
@@ -553,7 +554,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                       onChange={(e) => routing.setSlotProfile(slotIdx, e.target.value as ProfileName)}
                     >
                       {routing.ephemeralProfiles.some((ep) => ep.id === slot.profile) && (
-                        <optgroup label="Compared Variant">
+                        <optgroup label="Temporary Profile">
                           <option value={slot.profile}>{slotMeta.label}</option>
                         </optgroup>
                       )}
@@ -660,6 +661,107 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 </button>
               </div>
             </div>
+
+            {routing.gpxImportNotice && (
+              <div
+                id="gpx-import-notice"
+                className="gpx-import-notice"
+                role="alert"
+              >
+                <div className="gpx-import-notice-header">
+                  <span className="gpx-import-notice-title">
+                    <Icon name="warning" size={13} />
+                    <span>
+                      {routing.gpxImportNotice.failed
+                        ? 'GPX could not be matched'
+                        : routing.gpxImportNotice.report?.hasForbiddenSections
+                          ? 'Uploaded GPX uses forbidden sections'
+                          : routing.gpxImportNotice.report?.hasOffNetworkSections
+                            ? 'Uploaded GPX goes off mapped roads'
+                            : 'Matched route differs from GPX'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="collapse-btn"
+                    title="Dismiss notice"
+                    aria-label="Dismiss GPX import notice"
+                    onClick={routing.dismissGpxImportNotice}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+
+                <div className="gpx-import-notice-body">
+                  {routing.gpxImportNotice.failed ? (
+                    <span>
+                      {routing.getProfileMeta(routing.gpxImportNotice.profileId).shortLabel} blocked
+                      routing along parts of this track.
+                    </span>
+                  ) : routing.gpxImportNotice.report ? (
+                    <>
+                      <span>
+                        Max deviation {formatDistance(routing.gpxImportNotice.report.maxDeviationM)}
+                        {' · '}
+                        {(() => {
+                          const d =
+                            routing.gpxImportNotice.report.matchedDistanceM -
+                            routing.gpxImportNotice.report.originalDistanceM;
+                          if (Math.abs(d) < 25) return 'same distance';
+                          return `${d > 0 ? '+' : '-'}${formatDistance(Math.abs(d))}`;
+                        })()}
+                        {routing.gpxImportNotice.report.deviations.length > 0
+                          ? ` (${routing.gpxImportNotice.report.deviations.length} ${
+                              routing.gpxImportNotice.report.deviations.length === 1
+                                ? 'section'
+                                : 'sections'
+                            })`
+                          : ''}
+                      </span>
+                      {routing.gpxImportNotice.report.deviations.length > 0 && (
+                        <div className="gpx-import-dev-list">
+                          {routing.gpxImportNotice.report.deviations.slice(0, 4).map((dev, i) => (
+                            <button
+                              key={`${dev.fromM}-${i}`}
+                              type="button"
+                              className="gpx-import-dev-chip"
+                              title={`Zoom to bypassed section at km ${(dev.fromM / 1000).toFixed(1)} (${dev.detail})`}
+                              onClick={() => onFlyTo?.(dev.lon, dev.lat)}
+                            >
+                              <span>km {(dev.fromM / 1000).toFixed(1)}</span>
+                              <span className="gpx-import-dev-detail">{dev.detail}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+
+                <div className="gpx-import-notice-actions">
+                  {!routing.gpxImportNotice.isRelaxedAttempt && (
+                    <button
+                      id="btn-relax-gpx-profile"
+                      type="button"
+                      className="btn btn-primary btn-action-compact"
+                      title="Create a temporary relaxed profile that allows forbidden ways/crossings with a high penalty and re-match this GPX"
+                      onClick={() => void routing.relaxAndReimportGpx()}
+                    >
+                      Relax profile
+                    </button>
+                  )}
+                  <button
+                    id="btn-load-original-gpx"
+                    type="button"
+                    className="btn-toolbar-mini"
+                    title="Load the exact uploaded GPX track geometry as-is without rerouting"
+                    onClick={routing.loadOriginalGpxTrack}
+                  >
+                    Load original
+                  </button>
+                </div>
+              </div>
+            )}
 
             <WaypointList
               waypoints={routing.waypoints}

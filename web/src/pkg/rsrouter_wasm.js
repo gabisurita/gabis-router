@@ -130,7 +130,7 @@ export class WasmRouter {
     /**
      * Snaps a GPX XML track to the road network, extracts the minimal set of waypoints
      * required to reproduce the track within `tolerance_m` for `profile_name`, and returns
-     * a JSON string `{ "waypoints": [{"lon": ..., "lat": ...}], "route": <GeoJSON> }`.
+     * a JSON string `{ "waypoints": [{"lon": ..., "lat": ...}], "route": <GeoJSON>, "report": <GpxMatchReport> }`.
      * @param {string} gpx_xml
      * @param {string} profile_name
      * @param {number} tolerance_m

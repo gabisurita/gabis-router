@@ -57,6 +57,7 @@ import {
   syncHighlightLayer,
   syncLibraryLayers,
   syncRobustnessLayers,
+  syncGpxDeviationLayer,
   queryBranchMapLabels,
   fitRouteBounds,
   fitCoordinatesBounds,
@@ -336,6 +337,7 @@ interface MapViewProps {
   onCompareRobustnessBranch?: (branch: AlternativeBranch) => void;
   onUseRobustnessVariant?: (corridor: AlternativeCorridor) => void;
   onCompareRobustnessVariant?: (corridor: AlternativeCorridor) => void;
+  gpxImportDeviations?: ReadonlyArray<{ originalCoords: [number, number][] }>;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -385,6 +387,7 @@ export const MapView: React.FC<MapViewProps> = ({
   onCompareRobustnessBranch,
   onUseRobustnessVariant,
   onCompareRobustnessVariant,
+  gpxImportDeviations = [],
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -403,6 +406,8 @@ export const MapView: React.FC<MapViewProps> = ({
   avoidAreasRef.current = avoidAreas;
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
+  const gpxImportDeviationsRef = useRef(gpxImportDeviations);
+  gpxImportDeviationsRef.current = gpxImportDeviations;
   const activeSlotIdxRef = useRef(activeSlotIdx);
   activeSlotIdxRef.current = activeSlotIdx;
   const onSelectActiveSlotRef = useRef(onSelectActiveSlot);
@@ -502,6 +507,7 @@ export const MapView: React.FC<MapViewProps> = ({
       focusedRobustnessCorridorIdRef.current ?? null,
       robustnessViewModeRef.current,
     );
+    syncGpxDeviationLayer(map, gpxImportDeviationsRef.current);
   }, [segmentHighlight]);
 
   // Map initialization
@@ -1275,6 +1281,11 @@ export const MapView: React.FC<MapViewProps> = ({
     focusedRobustnessCorridorId,
     robustnessViewMode,
   ]);
+
+  useEffect(() => {
+    if (!mapRef.current || !styleReadyRef.current) return;
+    syncGpxDeviationLayer(mapRef.current, gpxImportDeviations);
+  }, [gpxImportDeviations]);
 
   // Fit bounds to a library preview ONLY when explicitly requested via frameLibraryPreviewSeq
   useEffect(() => {

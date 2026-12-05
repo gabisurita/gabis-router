@@ -55,6 +55,45 @@ impl Default for MapMatchOptions {
     }
 }
 
+/// A contiguous section where the map-matched route diverged from the uploaded GPX track.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpxMatchDeviation {
+    pub from_m: f64,
+    pub to_m: f64,
+    pub length_m: f64,
+    pub max_deviation_m: f64,
+    pub lon: f64,
+    pub lat: f64,
+    /// Decimated `[lon, lat]` coordinates along the original uploaded GPX for this bypassed section.
+    pub original_coords: Vec<[f64; 2]>,
+    /// `"forbidden_way"`, `"forbidden_node"`, `"off_network"`, or `"detour"`.
+    pub reason: String,
+    /// Short human-readable explanation (for example `"highway=track, access=private"`).
+    pub detail: String,
+}
+
+/// Fidelity report comparing the uploaded GPX track against the matched route.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpxMatchReport {
+    pub original_distance_m: f64,
+    pub matched_distance_m: f64,
+    pub max_deviation_m: f64,
+    pub deviated_length_m: f64,
+    pub has_forbidden_sections: bool,
+    pub has_off_network_sections: bool,
+    pub deviations: Vec<GpxMatchDeviation>,
+}
+
+/// Output of GPX waypoint extraction including the fidelity report against the uploaded track.
+#[derive(Debug, Clone)]
+pub struct GpxWaypointMatch {
+    pub waypoints: Vec<(f64, f64)>,
+    pub route: RouteResult,
+    pub report: GpxMatchReport,
+}
+
 /// Parses `(lon, lat)` coordinate pairs from a GPX XML document (`<trkpt>`, `<rtept>`, or `<wpt>`).
 pub fn parse_gpx_points(gpx_xml: &str) -> Result<Vec<(f64, f64)>, String> {
     for tag in ["trkpt", "rtept", "wpt"] {
@@ -701,6 +740,13 @@ pub trait RouteMatcherExt {
         request: GpxMatchRequest<'a, G>,
     ) -> Result<(Vec<(f64, f64)>, RouteResult), String>;
 
+    /// Like [`extract_gpx_waypoints`](Self::extract_gpx_waypoints), plus a [`GpxMatchReport`]
+    /// detailing any sections where the matched route diverged from the uploaded GPX.
+    fn extract_gpx_waypoints_with_report<'a, G: Into<GraphRef<'a>>>(
+        &self,
+        request: GpxMatchRequest<'a, G>,
+    ) -> Result<GpxWaypointMatch, String>;
+
     /// Snaps a coordinate sequence to the road network and extracts the minimal sequence of
     /// `(lon, lat)` waypoints needed for `profile` to reproduce the track within `options.deviation_tolerance_m`.
     fn extract_track_waypoints<'a, G: Into<GraphRef<'a>>>(
@@ -745,6 +791,14 @@ impl RouteMatcherExt for AStarRouter {
         &self,
         request: GpxMatchRequest<'a, G>,
     ) -> Result<(Vec<(f64, f64)>, RouteResult), String> {
+        let matched = self.extract_gpx_waypoints_with_report(request)?;
+        Ok((matched.waypoints, matched.route))
+    }
+
+    fn extract_gpx_waypoints_with_report<'a, G: Into<GraphRef<'a>>>(
+        &self,
+        request: GpxMatchRequest<'a, G>,
+    ) -> Result<GpxWaypointMatch, String> {
         let track_points = parse_gpx_points(request.gpx_xml)?;
         let mut graph_ref = request.graph.into();
         match_track_with_minimal_waypoints_ref(
@@ -762,14 +816,15 @@ impl RouteMatcherExt for AStarRouter {
         request: TrackMatchRequest<'a, G>,
     ) -> Result<(Vec<(f64, f64)>, RouteResult), String> {
         let mut graph_ref = request.graph.into();
-        match_track_with_minimal_waypoints_ref(
+        let matched = match_track_with_minimal_waypoints_ref(
             self,
             &mut graph_ref,
             request.lookups,
             request.profile,
             request.track_points,
             &request.options,
-        )
+        )?;
+        Ok((matched.waypoints, matched.route))
     }
 }
 
@@ -1035,13 +1090,78 @@ fn match_track_with_minimal_waypoints_ref(
     profile: &Profile,
     track_points: &[(f64, f64)],
     options: &MapMatchOptions,
-) -> Result<(Vec<(f64, f64)>, RouteResult), String> {
+) -> Result<GpxWaypointMatch, String> {
     if track_points.len() < 2 {
         return Err("At least 2 GPS track points are required for map-matching".to_string());
     }
     let (dedup, dedup_2d) = deduplicate_track_points(track_points, options.min_point_spacing_m);
+    let orig_2d: Vec<Point2D> = track_points
+        .iter()
+        .map(|&(lon, lat)| Point2D::new(lon_to_ilon(lon), lat_to_ilat(lat)))
+        .collect();
     let guard = CorridorProviderGuard::new(graph, &dedup_2d);
     let graph = &mut *guard.graph;
+
+    let tol_m = options.deviation_tolerance_m.max(5.0);
+    let timode = options
+        .turn_instruction_mode
+        .unwrap_or_else(|| profile.get_global_var("turnInstructionMode", 0.0) as i32);
+
+    // Fast path: if a direct start -> end route already reproduces the uploaded GPX within
+    // tolerance (e.g. re-uploading an exported route under the same profile), return it directly
+    // without introducing intermediate snap jitter.
+    if distance(orig_2d[0], *orig_2d.last().unwrap()) >= 100.0 {
+        if let Ok(mut direct) = router.route_leg_ref(
+            graph,
+            lookups,
+            profile,
+            track_points[0],
+            *track_points.last().unwrap(),
+            0,
+            &[],
+            None,
+            false,
+            timode,
+        ) {
+            let direct_2d: Vec<Point2D> = direct
+                .points
+                .iter()
+                .map(|p| Point2D::new(lon_to_ilon(p.lon), lat_to_ilat(p.lat)))
+                .collect();
+            let orig_dist: f64 = orig_2d.windows(2).map(|w| distance(w[0], w[1])).sum();
+            let dist_ok =
+                (direct.total_distance_m - orig_dist).abs() <= (orig_dist * 0.015).max(30.0);
+            if dist_ok
+                && !exceeds_polyline_tolerance_m(&orig_2d, &direct_2d, tol_m)
+                && !exceeds_polyline_tolerance_m(&direct_2d, &orig_2d, tol_m)
+            {
+                let kinematic_cfg = KinematicConfig::from_profile(profile);
+                direct.turn_instruction_mode = timode;
+                direct.recalc_track(graph, &kinematic_cfg);
+                let waypoints = vec![
+                    (direct.points[0].lon, direct.points[0].lat),
+                    (
+                        direct.points.last().unwrap().lon,
+                        direct.points.last().unwrap().lat,
+                    ),
+                ];
+                let report = evaluate_gpx_match_report(
+                    graph,
+                    lookups,
+                    profile,
+                    track_points,
+                    &orig_2d,
+                    &direct,
+                    options,
+                );
+                return Ok(GpxWaypointMatch {
+                    waypoints,
+                    route: direct,
+                    report,
+                });
+            }
+        }
+    }
 
     let ref_route = match_track_points_with_dedup_ref(
         router, graph, lookups, profile, &dedup, &dedup_2d, options,
@@ -1089,11 +1209,6 @@ fn match_track_with_minimal_waypoints_ref(
             (ref_route.points[idx].lon, ref_route.points[idx].lat)
         }
     };
-
-    let tol_m = options.deviation_tolerance_m.max(5.0);
-    let timode = options
-        .turn_instruction_mode
-        .unwrap_or_else(|| profile.get_global_var("turnInstructionMode", 0.0) as i32);
 
     let mut keep = vec![false; m + 1];
     keep[0] = true;
@@ -1262,7 +1377,21 @@ fn match_track_with_minimal_waypoints_ref(
         )?
     };
 
-    Ok((waypoints, final_route))
+    let report = evaluate_gpx_match_report(
+        graph,
+        lookups,
+        profile,
+        track_points,
+        &orig_2d,
+        &final_route,
+        options,
+    );
+
+    Ok(GpxWaypointMatch {
+        waypoints,
+        route: final_route,
+        report,
+    })
 }
 
 #[inline]
@@ -1533,4 +1662,483 @@ fn find_worst_deviation_index(
     }
 
     None
+}
+
+fn format_key_tags(kv: &str, allowed_keys: &[&str]) -> String {
+    let mut parts = Vec::new();
+    for token in kv.split_whitespace() {
+        if let Some((k, v)) = token.split_once('=') {
+            if allowed_keys.contains(&k) && !v.is_empty() && v != "unknown" {
+                parts.push(token.to_string());
+                if parts.len() >= 3 {
+                    break;
+                }
+            }
+        }
+    }
+    parts.join(", ")
+}
+
+fn diagnose_point_against_profile(
+    graph: &RoutingGraph,
+    lookups: &LookupData,
+    evaluator: &mut ProfileEvaluator,
+    lon_deg: f64,
+    lat_deg: f64,
+) -> (&'static str, String) {
+    let wp_lon = lon_to_ilon(lon_deg);
+    let wp_lat = lat_to_ilat(lat_deg);
+    let scales = spatial::get_lon_lat_to_meter_scales(wp_lat);
+    let max_m = 35.0;
+    let max_dlon = (max_m / scales[0]).ceil() as i32 + 200;
+    let max_dlat = (max_m / scales[1]).ceil() as i32 + 200;
+    let min_lon = wp_lon - max_dlon;
+    let max_lon = wp_lon + max_dlon;
+    let min_lat = wp_lat - max_dlat;
+    let max_lat = wp_lat + max_dlat;
+
+    let grid_cell_size = brouter_rs::graph::routing_graph::GRID_CELL_SIZE;
+    let min_cx = (min_lon - 20_000).div_euclid(grid_cell_size);
+    let max_cx = (max_lon + 20_000).div_euclid(grid_cell_size);
+    let min_cy = (min_lat - 20_000).div_euclid(grid_cell_size);
+    let max_cy = (max_lat + 20_000).div_euclid(grid_cell_size);
+
+    let mut candidate_nodes: Vec<u64> = Vec::new();
+    if !graph.spatial_grid.is_empty() {
+        for cx in min_cx..=max_cx {
+            for cy in min_cy..=max_cy {
+                if let Some(nodes) = graph.spatial_grid.get(&(cx, cy)) {
+                    candidate_nodes.extend_from_slice(nodes);
+                }
+            }
+        }
+    }
+
+    let node_iter: Box<dyn Iterator<Item = u64> + '_> = if !candidate_nodes.is_empty() {
+        Box::new(candidate_nodes.into_iter())
+    } else if graph.is_resolved {
+        Box::new(graph.node_edge_offsets.keys().copied())
+    } else {
+        Box::new(graph.edges.keys().copied())
+    };
+
+    let mut way_buf = vec![0i32; lookups.way.names.len()];
+    let mut node_buf = vec![0i32; lookups.node.names.len()];
+    let mut poly: Vec<brouter_rs::types::Point3D> = Vec::with_capacity(32);
+
+    let mut nearest_any_m = f64::INFINITY;
+    let mut nearest_forbidden_way: Option<(f64, String)> = None;
+    let mut nearest_forbidden_node: Option<(f64, String)> = None;
+    let pt_2d = Point2D::new(wp_lon, wp_lat);
+    let meter_scales = MeterScales::from_ilat(wp_lat);
+
+    for s_id in node_iter {
+        let s_pos = brouter_rs::graph::node::unpack_node_id(s_id);
+        if s_pos.lon < min_lon - 50_000
+            || s_pos.lon > max_lon + 50_000
+            || s_pos.lat < min_lat - 50_000
+            || s_pos.lat > max_lat + 50_000
+        {
+            continue;
+        }
+        let Some(source_node) = graph.nodes.get(&s_id) else {
+            continue;
+        };
+
+        let mut evaluated_edge_for_node = false;
+        for edge in graph.get_edges(s_id) {
+            let Some(desc_bytes) = edge.description(graph) else {
+                continue;
+            };
+            let t_elev = if edge.target_selev != i16::MIN {
+                edge.target_selev
+            } else {
+                graph
+                    .nodes
+                    .get(&edge.target_id)
+                    .map(|n| n.selev)
+                    .unwrap_or(source_node.selev)
+            };
+            edge.fill_polyline(
+                graph,
+                &mut poly,
+                source_node.ilon,
+                source_node.ilat,
+                source_node.selev,
+                t_elev,
+            );
+
+            let mut min_edge_sq = f64::INFINITY;
+            for seg in poly.windows(2) {
+                let d_sq = point_to_segment_dist_sq_m(
+                    pt_2d,
+                    seg[0].to_2d(),
+                    seg[1].to_2d(),
+                    meter_scales.kx,
+                    meter_scales.ky,
+                );
+                if d_sq < min_edge_sq {
+                    min_edge_sq = d_sq;
+                }
+            }
+            let dist_m = min_edge_sq.sqrt();
+            if dist_m > max_m {
+                continue;
+            }
+            if dist_m < nearest_any_m {
+                nearest_any_m = dist_m;
+            }
+
+            lookups
+                .way
+                .decode_into(&mut way_buf, edge.is_reverse, desc_bytes);
+            let wc = evaluator.evaluate_way(&way_buf);
+            evaluated_edge_for_node = true;
+
+            if dist_m <= 25.0
+                && (wc.costfactor >= 9999.0
+                    || wc.initialcost >= 1_000_000.0
+                    || !evaluator.profile.check_start_way_decoded(&way_buf))
+            {
+                let is_better = nearest_forbidden_way
+                    .as_ref()
+                    .is_none_or(|(best_d, _)| dist_m < *best_d);
+                if is_better {
+                    let kv = lookups.way.format_key_values(&way_buf);
+                    let tags = format_key_tags(
+                        &kv,
+                        &[
+                            "highway", "access", "bicycle", "foot", "surface", "route", "oneway",
+                        ],
+                    );
+                    let detail = if tags.is_empty() {
+                        "Forbidden road or path".to_string()
+                    } else {
+                        tags
+                    };
+                    nearest_forbidden_way = Some((dist_m, detail));
+                }
+            }
+
+            // Check target node cost under the incoming way context (catches crossing_class=6 and barriers)
+            let target_nd_id = if edge.target_node_desc_id != u32::MAX {
+                edge.target_node_desc_id
+            } else {
+                graph
+                    .nodes
+                    .get(&edge.target_id)
+                    .map(|n| n.node_desc_id)
+                    .unwrap_or(u32::MAX)
+            };
+            if target_nd_id != u32::MAX {
+                let node_dist = distance(pt_2d, Point2D::new(edge.target_lon, edge.target_lat));
+                if node_dist <= 25.0 {
+                    if let Some(nd_bytes) = graph.node_descriptions.get(target_nd_id as usize) {
+                        lookups.node.decode_into(&mut node_buf, false, nd_bytes);
+                        let nc = evaluator.evaluate_node(&node_buf);
+                        if nc.initialcost >= 1_000_000.0 {
+                            let is_better = nearest_forbidden_node
+                                .as_ref()
+                                .is_none_or(|(best_d, _)| node_dist < *best_d);
+                            if is_better {
+                                let kv = lookups.node.format_key_values(&node_buf);
+                                let tags = format_key_tags(
+                                    &kv,
+                                    &[
+                                        "barrier",
+                                        "estimated_crossing_class",
+                                        "access",
+                                        "bicycle",
+                                        "highway",
+                                    ],
+                                );
+                                let detail = if tags.is_empty() {
+                                    "Forbidden crossing or barrier".to_string()
+                                } else {
+                                    tags
+                                };
+                                nearest_forbidden_node = Some((node_dist, detail));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !evaluated_edge_for_node && source_node.node_desc_id != u32::MAX {
+            let node_dist = distance(pt_2d, Point2D::new(source_node.ilon, source_node.ilat));
+            if node_dist <= 25.0 {
+                if let Some(nd_bytes) = graph
+                    .node_descriptions
+                    .get(source_node.node_desc_id as usize)
+                {
+                    lookups.node.decode_into(&mut node_buf, false, nd_bytes);
+                    let nc = evaluator.evaluate_node(&node_buf);
+                    if nc.initialcost >= 1_000_000.0
+                        && nearest_forbidden_node
+                            .as_ref()
+                            .is_none_or(|(best_d, _)| node_dist < *best_d)
+                    {
+                        let kv = lookups.node.format_key_values(&node_buf);
+                        let tags = format_key_tags(
+                            &kv,
+                            &[
+                                "barrier",
+                                "estimated_crossing_class",
+                                "access",
+                                "bicycle",
+                                "highway",
+                            ],
+                        );
+                        nearest_forbidden_node = Some((
+                            node_dist,
+                            if tags.is_empty() {
+                                "Forbidden crossing or barrier".to_string()
+                            } else {
+                                tags
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((_, detail)) = nearest_forbidden_way {
+        return ("forbidden_way", detail);
+    }
+    if let Some((_, detail)) = nearest_forbidden_node {
+        return ("forbidden_node", detail);
+    }
+    if nearest_any_m > max_m {
+        return ("off_network", "No mapped road or path in OSM".to_string());
+    }
+    (
+        "detour",
+        "Matched route diverged from uploaded track".to_string(),
+    )
+}
+
+fn decimate_coords(coords: &[(f64, f64)], max_pts: usize) -> Vec<[f64; 2]> {
+    if coords.len() <= max_pts {
+        return coords.iter().map(|&(lon, lat)| [lon, lat]).collect();
+    }
+    let mut out = Vec::with_capacity(max_pts);
+    let last = coords.len() - 1;
+    for i in 0..max_pts {
+        let idx = (i * last) / (max_pts - 1);
+        let (lon, lat) = coords[idx];
+        out.push([lon, lat]);
+    }
+    out
+}
+
+fn evaluate_gpx_match_report(
+    graph: &RoutingGraph,
+    lookups: &LookupData,
+    profile: &Profile,
+    orig: &[(f64, f64)],
+    orig_2d: &[Point2D],
+    matched_route: &RouteResult,
+    options: &MapMatchOptions,
+) -> GpxMatchReport {
+    let n = orig_2d.len();
+    let mut orig_cum = Vec::with_capacity(n);
+    orig_cum.push(0.0f64);
+    for i in 1..n {
+        orig_cum.push(orig_cum[i - 1] + distance(orig_2d[i - 1], orig_2d[i]));
+    }
+    let original_distance_m = orig_cum.last().copied().unwrap_or(0.0);
+    let matched_distance_m = matched_route.total_distance_m;
+
+    let matched_2d: Vec<Point2D> = matched_route
+        .points
+        .iter()
+        .map(|p| Point2D::new(lon_to_ilon(p.lon), lat_to_ilat(p.lat)))
+        .collect();
+    if n < 2 || matched_2d.len() < 2 {
+        return GpxMatchReport {
+            original_distance_m,
+            matched_distance_m,
+            max_deviation_m: 0.0,
+            deviated_length_m: 0.0,
+            has_forbidden_sections: false,
+            has_off_network_sections: false,
+            deviations: Vec::new(),
+        };
+    }
+
+    let scales = MeterScales::from_ilat(orig_2d[n / 2].lat);
+    let dev_tol_m = (options.deviation_tolerance_m * 1.5).max(35.0);
+
+    let mut orig_dev = vec![0.0f64; n];
+    let mut max_dev_m = 0.0f64;
+    let mut hint_seg = 0usize;
+    for i in 0..n {
+        let d =
+            min_dist_to_polyline_with_hint_m(orig_2d[i], &matched_2d, scales, &mut hint_seg, 1.0);
+        orig_dev[i] = d;
+        if d > max_dev_m {
+            max_dev_m = d;
+        }
+    }
+
+    // Also measure matched -> orig detours (catches single-point barriers/crossings where the
+    // matched route loops out around a narrow blockage).
+    let mut flagged = vec![false; n];
+    for i in 0..n {
+        if orig_dev[i] > dev_tol_m {
+            flagged[i] = true;
+        }
+    }
+
+    let mut rev_hint = 0usize;
+    let mut det_start_orig: Option<usize> = None;
+    let mut det_peak_dev = 0.0f64;
+    let mut det_last_orig = 0usize;
+    for &mp in &matched_2d {
+        let d = min_dist_to_polyline_with_hint_m(mp, orig_2d, scales, &mut rev_hint, 1.0);
+        if d > max_dev_m {
+            max_dev_m = d;
+        }
+        let orig_idx = rev_hint.min(n - 1);
+        if d > dev_tol_m {
+            if det_start_orig.is_none() {
+                det_start_orig = Some(orig_idx);
+                det_peak_dev = d;
+            } else if d > det_peak_dev {
+                det_peak_dev = d;
+            }
+            det_last_orig = orig_idx;
+        } else if let Some(s_orig) = det_start_orig.take() {
+            let lo = s_orig.min(det_last_orig);
+            let hi = s_orig.max(det_last_orig).min(n - 1);
+            for k in lo..=hi {
+                flagged[k] = true;
+                if det_peak_dev > orig_dev[k] {
+                    orig_dev[k] = det_peak_dev;
+                }
+            }
+            det_peak_dev = 0.0;
+        }
+    }
+    if let Some(s_orig) = det_start_orig.take() {
+        let lo = s_orig.min(det_last_orig);
+        let hi = s_orig.max(det_last_orig).min(n - 1);
+        for k in lo..=hi {
+            flagged[k] = true;
+            if det_peak_dev > orig_dev[k] {
+                orig_dev[k] = det_peak_dev;
+            }
+        }
+    }
+
+    // Bridge brief <= 60 m gaps between flagged runs so one bypassed section stays one item.
+    let mut i = 0;
+    while i < n {
+        if flagged[i] {
+            i += 1;
+            continue;
+        }
+        let gap_start = i;
+        while i < n && !flagged[i] {
+            i += 1;
+        }
+        if gap_start > 0 && i < n && orig_cum[i] - orig_cum[gap_start - 1] <= 60.0 {
+            for f in flagged.iter_mut().take(i).skip(gap_start) {
+                *f = true;
+            }
+        }
+    }
+
+    let mut evaluator = ProfileEvaluator::new(profile, &lookups.way, &lookups.node);
+    let mut deviations: Vec<GpxMatchDeviation> = Vec::new();
+    let mut deviated_length_m = 0.0f64;
+    let mut has_forbidden_sections = false;
+    let mut has_off_network_sections = false;
+
+    let mut idx = 0;
+    while idx < n {
+        if !flagged[idx] {
+            idx += 1;
+            continue;
+        }
+        let s = idx;
+        let mut span_max_dev = 0.0f64;
+        while idx < n && flagged[idx] {
+            if orig_dev[idx] > span_max_dev {
+                span_max_dev = orig_dev[idx];
+            }
+            idx += 1;
+        }
+        let e = (idx - 1).min(n - 1);
+        let ctx_s = s.saturating_sub(1);
+        let ctx_e = (e + 1).min(n - 1);
+        let from_m = orig_cum[ctx_s];
+        let to_m = orig_cum[ctx_e];
+        let length_m = (to_m - from_m).max(0.0);
+
+        if span_max_dev <= dev_tol_m {
+            continue;
+        }
+        deviated_length_m += length_m;
+
+        // Sample up to 5 points along the deviated span to diagnose why it was bypassed.
+        let sample_positions = [
+            s,
+            s + (e - s) / 4,
+            s + (e - s) / 2,
+            s + ((e - s) * 3) / 4,
+            e,
+        ];
+        let mut best_reason = "detour";
+        let mut best_detail = String::from("Matched route diverged from uploaded track");
+        let mut best_prio = 0u8;
+        for &sp in &sample_positions {
+            let (lon, lat) = orig[sp];
+            let (reason, detail) =
+                diagnose_point_against_profile(graph, lookups, &mut evaluator, lon, lat);
+            let prio = match reason {
+                "forbidden_way" => 3,
+                "forbidden_node" => 2,
+                "off_network" => 1,
+                _ => 0,
+            };
+            if prio > best_prio {
+                best_prio = prio;
+                best_reason = reason;
+                best_detail = detail;
+            }
+        }
+
+        if best_reason == "forbidden_way" || best_reason == "forbidden_node" {
+            has_forbidden_sections = true;
+        } else if best_reason == "off_network" {
+            has_off_network_sections = true;
+        }
+
+        let mid = (ctx_s + ctx_e) / 2;
+        let (mid_lon, mid_lat) = orig[mid];
+        deviations.push(GpxMatchDeviation {
+            from_m: from_m.round(),
+            to_m: to_m.round(),
+            length_m: length_m.round(),
+            max_deviation_m: span_max_dev.round(),
+            lon: mid_lon,
+            lat: mid_lat,
+            original_coords: decimate_coords(&orig[ctx_s..=ctx_e], 120),
+            reason: best_reason.to_string(),
+            detail: best_detail,
+        });
+    }
+
+    GpxMatchReport {
+        original_distance_m: original_distance_m.round(),
+        matched_distance_m: matched_distance_m.round(),
+        max_deviation_m: max_dev_m.round(),
+        deviated_length_m: deviated_length_m.round(),
+        has_forbidden_sections,
+        has_off_network_sections,
+        deviations,
+    }
 }

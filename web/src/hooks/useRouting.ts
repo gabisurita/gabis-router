@@ -8,6 +8,7 @@ import {
   PROFILE_ORDER,
   ROUTE_COLOR_PALETTE,
   type AvoidArea,
+  type GpxImportNotice,
   type LatLon,
   type PointWayInfo,
   type ProfileMeta,
@@ -18,10 +19,13 @@ import {
 } from '../types.ts';
 import { HistoryStack } from '../history.ts';
 import { legIndexAt } from '../utils/geo.ts';
-import { planBranchLegSplices } from '../utils/robustness.ts';
+import { gpxToOriginalRoute } from '../utils/gpx.ts';
+import { buildRelaxedProfileDsl, planBranchLegSplices } from '../utils/robustness.ts';
 import {
   loadSavedCustomProfiles,
   saveCustomProfilesToStorage,
+  TEMPLATE_PRESETS,
+  type BaseTemplateId,
   type CustomProfileRecord,
 } from '../utils/profile-editor.ts';
 import type { SavedRouteRecord } from '../utils/saved-routes.ts';
@@ -406,6 +410,9 @@ export function useRouting(isOfflineMode: boolean) {
   const [canRedo, setCanRedo] = useState<boolean>(false);
   const [fitBoundsSeq, setFitBoundsSeq] = useState<number>(0);
   const [savedRouteIdsByRoute, setSavedRouteIdsByRoute] = useState<Array<number | null>>([null]);
+  const [gpxImportNotice, setGpxImportNotice] = useState<GpxImportNotice | null>(null);
+  const gpxImportNoticeRef = useRef<GpxImportNotice | null>(gpxImportNotice);
+  gpxImportNoticeRef.current = gpxImportNotice;
 
   const historiesRef = useRef<Array<HistoryStack<RouteHistorySnapshot>>>([
     new HistoryStack<RouteHistorySnapshot>(MAX_UNDO),
@@ -415,7 +422,13 @@ export function useRouting(isOfflineMode: boolean) {
   const isOfflineModeRef = useRef<boolean>(isOfflineMode);
   isOfflineModeRef.current = isOfflineMode;
   const activeSlotRouteIdRef = useRef<Array<string | null>>([null]);
-  const activeImportRef = useRef<{ id: string; routeIdx: number } | null>(null);
+  const activeImportRef = useRef<{
+    id: string;
+    routeIdx: number;
+    gpxXml: string;
+    profileId: ProfileName;
+    isRelaxedAttempt?: boolean;
+  } | null>(null);
   const pendingInspectCallbacksRef = useRef<Map<string, (info: PointWayInfo | null) => void>>(
     new Map(),
   );
@@ -750,7 +763,8 @@ export function useRouting(isOfflineMode: boolean) {
         }
         case 'IMPORT_GPX_SUCCESS': {
           if (!activeImportRef.current || msg.id !== activeImportRef.current.id) break;
-          const targetRouteIdx = activeImportRef.current.routeIdx;
+          const imp = activeImportRef.current;
+          const targetRouteIdx = imp.routeIdx;
           activeImportRef.current = null;
 
           const firstRouteSlotIdx = slotsRef.current.findIndex(
@@ -801,6 +815,23 @@ export function useRouting(isOfflineMode: boolean) {
           setSlotsState(nextSlots);
           setRouteSavedId(targetRouteIdx, null);
 
+          const report = msg.payload.report;
+          const hasMismatch = Boolean(
+            report && (report.deviations.length > 0 || report.maxDeviationM > 40),
+          );
+          if (hasMismatch && report) {
+            setGpxImportNotice({
+              routeIdx: targetRouteIdx,
+              gpxXml: imp.gpxXml,
+              profileId: imp.profileId,
+              failed: false,
+              report,
+              isRelaxedAttempt: imp.isRelaxedAttempt,
+            });
+          } else {
+            setGpxImportNotice((prev) => (prev?.routeIdx === targetRouteIdx ? null : prev));
+          }
+
           saveToUrlAndStorage(nextSlots, activeSlotIdxRef.current);
           setFitBoundsSeq((s) => s + 1);
 
@@ -814,6 +845,28 @@ export function useRouting(isOfflineMode: boolean) {
             setIsError(false);
             setStatus('');
           }
+          break;
+        }
+        case 'IMPORT_GPX_FAILED': {
+          if (!activeImportRef.current || msg.id !== activeImportRef.current.id) break;
+          const imp = activeImportRef.current;
+          const targetRouteIdx = imp.routeIdx;
+          activeImportRef.current = null;
+          const nextSlots = slotsRef.current.map((s) =>
+            (s.routeIdx ?? 0) === targetRouteIdx ? { ...s, isRouting: false } : s,
+          );
+          slotsRef.current = nextSlots;
+          setSlotsState(nextSlots);
+          setGpxImportNotice({
+            routeIdx: targetRouteIdx,
+            gpxXml: imp.gpxXml,
+            profileId: imp.profileId,
+            failed: true,
+            error: msg.error,
+            isRelaxedAttempt: imp.isRelaxedAttempt,
+          });
+          setIsError(false);
+          setStatus('');
           break;
         }
         case 'ROUTE_ERROR': {
@@ -1786,6 +1839,7 @@ export function useRouting(isOfflineMode: boolean) {
     if (activeImportRef.current?.routeIdx === activeRouteIdx) {
       activeImportRef.current = null;
     }
+    setGpxImportNotice((prev) => (prev?.routeIdx === activeRouteIdx ? null : prev));
 
     const nextSlots = slotsRef.current.map((s, idx) => {
       if ((s.routeIdx ?? 0) !== activeRouteIdx) return s;
@@ -1993,45 +2047,67 @@ export function useRouting(isOfflineMode: boolean) {
     [updateRouteWaypoints],
   );
 
-  const importGpxContent = useCallback((gpxXml: string, toleranceM = 20, targetSlotIdx?: number) => {
-    if (!workerRef.current) return;
-    const slotIdx =
-      targetSlotIdx !== undefined && targetSlotIdx >= 0 && targetSlotIdx < slotsRef.current.length
-        ? targetSlotIdx
-        : activeSlotIdxRef.current;
-    const targetRouteIdx = slotsRef.current[slotIdx]?.routeIdx ?? 0;
-    const firstRouteSlotIdx = slotsRef.current.findIndex(
-      (s) => (s.routeIdx ?? 0) === targetRouteIdx,
-    );
-    const primaryIdx = firstRouteSlotIdx !== -1 ? firstRouteSlotIdx : slotIdx;
+  const importGpxContent = useCallback(
+    (
+      gpxXml: string,
+      toleranceM = 15,
+      targetSlotIdx?: number,
+      opts?: { isRelaxedAttempt?: boolean; profileOverride?: ProfileName },
+    ) => {
+      if (!workerRef.current) return;
+      const slotIdx =
+        targetSlotIdx !== undefined && targetSlotIdx >= 0 && targetSlotIdx < slotsRef.current.length
+          ? targetSlotIdx
+          : activeSlotIdxRef.current;
+      const targetRouteIdx = slotsRef.current[slotIdx]?.routeIdx ?? 0;
+      const firstRouteSlotIdx = slotsRef.current.findIndex(
+        (s) => (s.routeIdx ?? 0) === targetRouteIdx,
+      );
+      const primaryIdx = firstRouteSlotIdx !== -1 ? firstRouteSlotIdx : slotIdx;
+      const profileId =
+        opts?.profileOverride || slotsRef.current[primaryIdx]?.profile || PROFILE_ORDER[0];
 
-    setStatus('Matching GPX to road network...');
-    setIsError(false);
+      setStatus(
+        opts?.isRelaxedAttempt
+          ? 'Re-matching GPX with relaxed profile...'
+          : 'Matching GPX to road network...',
+      );
+      setIsError(false);
+      setGpxImportNotice((prev) => (prev?.routeIdx === targetRouteIdx ? null : prev));
 
-    const nextSlots = slotsRef.current.map((s, idx) => ({
-      ...s,
-      isRouting: idx === primaryIdx ? true : s.isRouting,
-    }));
-    slotsRef.current = nextSlots;
-    setSlotsState(nextSlots);
+      const nextSlots = slotsRef.current.map((s, idx) => ({
+        ...s,
+        profile: idx === primaryIdx && opts?.profileOverride ? opts.profileOverride : s.profile,
+        isRouting: idx === primaryIdx ? true : s.isRouting,
+      }));
+      slotsRef.current = nextSlots;
+      setSlotsState(nextSlots);
 
-    const id = String(++routeCounterRef.current);
-    activeImportRef.current = { id, routeIdx: targetRouteIdx };
-    activeSlotRouteIdRef.current[primaryIdx] = null;
-
-    workerRef.current.postMessage({
-      type: 'IMPORT_GPX_REQUEST',
-      id,
-      payload: {
+      const id = String(++routeCounterRef.current);
+      activeImportRef.current = {
+        id,
+        routeIdx: targetRouteIdx,
         gpxXml,
-        profile: nextSlots[primaryIdx]?.profile || PROFILE_ORDER[0],
-        toleranceM,
-      },
-    } satisfies WorkerMessage);
-  }, []);
+        profileId,
+        isRelaxedAttempt: opts?.isRelaxedAttempt,
+      };
+      activeSlotRouteIdRef.current[primaryIdx] = null;
+
+      workerRef.current.postMessage({
+        type: 'IMPORT_GPX_REQUEST',
+        id,
+        payload: {
+          gpxXml,
+          profile: profileId,
+          toleranceM,
+        },
+      } satisfies WorkerMessage);
+    },
+    [],
+  );
 
   const importGpxFile = useCallback(
-    (file: File, toleranceM = 20, targetSlotIdx?: number) => {
+    (file: File, toleranceM = 15, targetSlotIdx?: number) => {
       const reader = new FileReader();
       reader.onload = (e) => {
         const text = e.target?.result as string;
@@ -2098,6 +2174,113 @@ export function useRouting(isOfflineMode: boolean) {
     },
     [updateCustomProfileDsl],
   );
+
+  const dismissGpxImportNotice = useCallback(() => {
+    setGpxImportNotice(null);
+  }, []);
+
+  const relaxAndReimportGpx = useCallback(async () => {
+    const notice = gpxImportNoticeRef.current;
+    if (!notice || !workerRef.current) return;
+
+    const { routeIdx, gpxXml, profileId } = notice;
+    const primaryIdx = slotsRef.current.findIndex((s) => (s.routeIdx ?? 0) === routeIdx);
+    if (primaryIdx === -1) return;
+
+    const existingCustom =
+      (draftProfileRef.current && draftProfileRef.current.id === profileId
+        ? draftProfileRef.current
+        : null) ||
+      customProfilesRef.current.find((c) => c.id === profileId) ||
+      ephemeralProfilesRef.current.find((c) => c.id === profileId);
+
+    let baseDsl: string;
+    let baseTemplate: BaseTemplateId = 'gabis-fast-city';
+    let baseName = getProfileMeta(profileId).shortLabel || profileId;
+
+    if (existingCustom) {
+      baseDsl = existingCustom.dsl;
+      baseTemplate = existingCustom.baseTemplate;
+      baseName = existingCustom.name;
+    } else {
+      const res = await fetch(`/profiles/${profileId}.brf`);
+      if (!res.ok) {
+        setStatus(`Could not load profile ${profileId} to relax.`);
+        setIsError(true);
+        return;
+      }
+      baseDsl = await res.text();
+      if (profileId in TEMPLATE_PRESETS) {
+        baseTemplate = profileId as BaseTemplateId;
+      }
+    }
+
+    const relaxedDsl = buildRelaxedProfileDsl(baseDsl);
+    const slug = profileId
+      .replace(/^custom:/, '')
+      .replace(/^relaxed-/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const relaxedId = `custom:relaxed-${slug}`;
+    const displayName = baseName.endsWith('(Relaxed)') ? baseName : `${baseName} (Relaxed)`;
+
+    registerEphemeralProfile({
+      id: relaxedId,
+      name: displayName,
+      summary: `Relaxed version of ${baseName} allowing forbidden ways and crossings with a high penalty.`,
+      baseTemplate,
+      mode: 'dsl',
+      axes: existingCustom?.axes || { ...TEMPLATE_PRESETS[baseTemplate].axes },
+      dsl: relaxedDsl,
+      updatedAt: Date.now(),
+    });
+
+    importGpxContent(gpxXml, 10, primaryIdx, {
+      isRelaxedAttempt: true,
+      profileOverride: relaxedId,
+    });
+  }, [getProfileMeta, importGpxContent, registerEphemeralProfile]);
+
+  const loadOriginalGpxTrack = useCallback(() => {
+    const notice = gpxImportNoticeRef.current;
+    if (!notice) return;
+    const { routeIdx, gpxXml } = notice;
+    const primaryIdx = slotsRef.current.findIndex((s) => (s.routeIdx ?? 0) === routeIdx);
+    if (primaryIdx === -1) return;
+
+    const { waypoints, route } = gpxToOriginalRoute(gpxXml);
+    const currentSlot = slotsRef.current[primaryIdx];
+    if (currentSlot.waypoints.length > 0 || currentSlot.avoidAreas.length > 0) {
+      if (!historiesRef.current[routeIdx]) {
+        historiesRef.current[routeIdx] = new HistoryStack(MAX_UNDO);
+      }
+      historiesRef.current[routeIdx].record({
+        waypoints: currentSlot.waypoints.map((w) => ({ ...w })),
+        avoidAreas: currentSlot.avoidAreas.map((a) => ({ ...a })),
+      });
+      updateUndoRedo(activeSlotIdxRef.current);
+    }
+
+    const nextSlots = slotsRef.current.map((s, idx) => {
+      if ((s.routeIdx ?? 0) !== routeIdx) return s;
+      activeSlotRouteIdRef.current[idx] = null;
+      return {
+        ...s,
+        waypoints: waypoints.map((w) => ({ ...w })),
+        avoidAreas: [],
+        alternativeIdx: 0,
+        route,
+        isRouting: false,
+      };
+    });
+    slotsRef.current = nextSlots;
+    setSlotsState(nextSlots);
+    setRouteSavedId(routeIdx, null);
+    setGpxImportNotice(null);
+    setFitBoundsSeq((s) => s + 1);
+    setIsError(false);
+    setStatus('Loaded original GPX track as-is.');
+  }, [setRouteSavedId, updateUndoRedo]);
 
   const saveCustomProfile = useCallback(
     (record: CustomProfileRecord, recompute = true) => {
@@ -2380,6 +2563,11 @@ export function useRouting(isOfflineMode: boolean) {
     applyBranchCoordinates,
     importGpxContent,
     importGpxFile,
+    gpxImportNotice:
+      gpxImportNotice && gpxImportNotice.routeIdx === activeRouteIdx ? gpxImportNotice : null,
+    relaxAndReimportGpx,
+    loadOriginalGpxTrack,
+    dismissGpxImportNotice,
     loadSavedRoute,
     activeSavedRouteId: savedRouteIdsByRoute[activeRouteIdx] ?? null,
     setActiveSavedRouteId,

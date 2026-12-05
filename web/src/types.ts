@@ -173,9 +173,42 @@ export interface ImportGpxRequest {
   toleranceM?: number;
 }
 
+export interface GpxMatchDeviation {
+  fromM: number;
+  toM: number;
+  lengthM: number;
+  maxDeviationM: number;
+  lon: number;
+  lat: number;
+  originalCoords: [number, number][];
+  reason: 'forbidden_way' | 'forbidden_node' | 'off_network' | 'detour';
+  detail: string;
+}
+
+export interface GpxMatchReport {
+  originalDistanceM: number;
+  matchedDistanceM: number;
+  maxDeviationM: number;
+  deviatedLengthM: number;
+  hasForbiddenSections: boolean;
+  hasOffNetworkSections: boolean;
+  deviations: GpxMatchDeviation[];
+}
+
+export interface GpxImportNotice {
+  routeIdx: number;
+  gpxXml: string;
+  profileId: ProfileName;
+  failed: boolean;
+  error?: string;
+  report?: GpxMatchReport;
+  isRelaxedAttempt?: boolean;
+}
+
 export interface ImportGpxResponse {
   waypoints: LatLon[];
   route: RouteResponse;
+  report?: GpxMatchReport;
 }
 
 export interface PointWayInfo {
@@ -208,6 +241,7 @@ export type WorkerMessage =
   | { type: 'ROUTE_SUCCESS'; id: string; slotIdx?: number; payload: RouteResponse }
   | { type: 'IMPORT_GPX_REQUEST'; id: string; payload: ImportGpxRequest }
   | { type: 'IMPORT_GPX_SUCCESS'; id: string; payload: ImportGpxResponse }
+  | { type: 'IMPORT_GPX_FAILED'; id: string; error: string }
   | { type: 'MATCH_WAYPOINTS_REQUEST'; id: string; payload: ImportGpxRequest }
   | { type: 'MATCH_WAYPOINTS_SUCCESS'; id: string; waypoints: LatLon[] | null; error?: string }
   | { type: 'INSPECT_POINT_REQUEST'; id: string; lon: number; lat: number; maxDistanceM?: number }

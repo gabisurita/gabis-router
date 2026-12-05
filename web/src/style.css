@@ -6386,3 +6386,79 @@ button.rl-stop-pill.is-clickable:hover {
   font-size: 0.66rem;
   color: var(--muted);
 }
+
+/* GPX Import Mismatch / Forbidden Section Notice */
+.gpx-import-notice {
+  margin: 4px 0 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.74rem;
+}
+
+.gpx-import-notice-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gpx-import-notice-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #f59e0b;
+}
+
+.gpx-import-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.gpx-import-dev-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gpx-import-dev-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 0.68rem;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.gpx-import-dev-chip:hover {
+  border-color: #f97316;
+}
+
+.gpx-import-dev-detail {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpx-import-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}

@@ -1139,3 +1139,60 @@ export function queryBranchMapLabels(
 
   return [...cycleRefs.slice(0, 2), ...placeNames.slice(0, 2), ...roadNames.slice(0, 2)].slice(0, 3);
 }
+
+/**
+ * Renders dashed lines for any sections of an uploaded GPX that were bypassed or diverged
+ * during map-matching under the active profile.
+ */
+export function syncGpxDeviationLayer(
+  map: maplibregl.Map,
+  deviations: ReadonlyArray<{ originalCoords: [number, number][] }>,
+): void {
+  const features: GeoJSON.Feature[] = deviations
+    .filter((d) => d.originalCoords.length >= 2)
+    .map((d) => ({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: d.originalCoords,
+      },
+    }));
+
+  const data: GeoJSON.FeatureCollection = {
+    type: 'FeatureCollection',
+    features,
+  };
+
+  const src = map.getSource('gpx-deviation') as maplibregl.GeoJSONSource | undefined;
+  if (src) {
+    src.setData(data);
+    return;
+  }
+  if (features.length === 0) return;
+
+  map.addSource('gpx-deviation', { type: 'geojson', data });
+  map.addLayer({
+    id: 'gpx-deviation-casing',
+    type: 'line',
+    source: 'gpx-deviation',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: {
+      'line-color': '#1e293b',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 6, 5.5, 12, 6.8, 16, 8.2],
+      'line-opacity': 0.7,
+    },
+  });
+  map.addLayer({
+    id: 'gpx-deviation-line',
+    type: 'line',
+    source: 'gpx-deviation',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: {
+      'line-color': '#f97316',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 6, 3.2, 12, 4.0, 16, 5.0],
+      'line-dasharray': [2.2, 1.5],
+      'line-opacity': 0.95,
+    },
+  });
+}

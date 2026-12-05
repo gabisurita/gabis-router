@@ -361,6 +361,43 @@ export function injectScreeningPass2(dsl: string): string {
   });
 }
 
+/**
+ * Produces a relaxed copy of a BRF profile where impassable ways (`costfactor >= 9999`)
+ * and impassable nodes (`initialcost >= 1000000`) become passable with a high penalty
+ * so uploaded GPX tracks can be matched faithfully while still avoiding forbidden ways elsewhere.
+ */
+export function buildRelaxedProfileDsl(baseDsl: string): string {
+  // Strip noStartWay / check_start_way guards so tracks starting on a restricted way can snap.
+  const cleaned = baseDsl
+    .replace(/^\s*assign\s+check_start_way\b.*$/gm, '')
+    .replace(/noStartWay/g, 'relaxedStartWay');
+  const parts = splitBrfContexts(cleaned);
+  const hasWayInit = /\bassign\s+initialcost\b/.test(parts.wayBody);
+  const hasUpCf = /\bassign\s+uphillcostfactor\b/.test(parts.wayBody);
+  const hasDownCf = /\bassign\s+downhillcostfactor\b/.test(parts.wayBody);
+  const hasNodeInit = /\bassign\s+initialcost\b/.test(parts.nodeBody);
+
+  const wayLines = [
+    'assign costfactor = if greater costfactor 9998 then 3 else costfactor',
+    ...(hasUpCf
+      ? ['assign uphillcostfactor = if greater uphillcostfactor 9998 then 3 else uphillcostfactor']
+      : []),
+    ...(hasDownCf
+      ? [
+          'assign downhillcostfactor = if greater downhillcostfactor 9998 then 3 else downhillcostfactor',
+        ]
+      : []),
+    ...(hasWayInit
+      ? ['assign initialcost = if greater initialcost 999999 then 150 else initialcost']
+      : []),
+  ];
+  const nodeLines = hasNodeInit
+    ? ['assign initialcost = if greater initialcost 999999 then 150 else initialcost']
+    : [];
+
+  return injectDslOverrides(cleaned, { wayLines, nodeLines });
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }

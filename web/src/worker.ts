@@ -581,7 +581,11 @@ async function handleMessage(msg: WorkerMessage, customSeq?: number): Promise<vo
         );
         if (isCancelled()) return;
 
-        const parsed = JSON.parse(rawJson) as { waypoints: LatLon[]; route: RouteResponse };
+        const parsed = JSON.parse(rawJson) as {
+          waypoints: LatLon[];
+          route: RouteResponse;
+          report?: import('./types.ts').GpxMatchReport;
+        };
         postMessage({
           type: 'IMPORT_GPX_SUCCESS',
           id: msg.id,
@@ -589,7 +593,11 @@ async function handleMessage(msg: WorkerMessage, customSeq?: number): Promise<vo
         } satisfies WorkerMessage);
       } catch (err) {
         if (isCancelled() || String(err).includes(CANCELLED_ERR)) return;
-        postMessage({ type: 'ROUTE_ERROR', id: msg.id, error: String(err) } satisfies WorkerMessage);
+        postMessage({
+          type: 'IMPORT_GPX_FAILED',
+          id: msg.id,
+          error: String(err),
+        } satisfies WorkerMessage);
       } finally {
         setWorkerPhase('idle');
       }

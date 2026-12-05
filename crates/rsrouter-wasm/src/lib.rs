@@ -332,7 +332,7 @@ impl WasmRouter {
 
     /// Snaps a GPX XML track to the road network, extracts the minimal set of waypoints
     /// required to reproduce the track within `tolerance_m` for `profile_name`, and returns
-    /// a JSON string `{ "waypoints": [{"lon": ..., "lat": ...}], "route": <GeoJSON> }`.
+    /// a JSON string `{ "waypoints": [{"lon": ..., "lat": ...}], "route": <GeoJSON>, "report": <GpxMatchReport> }`.
     pub fn match_gpx_waypoints(
         &mut self,
         gpx_xml: &str,
@@ -351,9 +351,9 @@ impl WasmRouter {
         if tolerance_m > 0.0 {
             options.deviation_tolerance_m = tolerance_m;
         }
-        let (waypoints, route) = self
+        let matched = self
             .router
-            .extract_gpx_waypoints(GpxMatchRequest {
+            .extract_gpx_waypoints_with_report(GpxMatchRequest {
                 graph: &mut self.graph,
                 lookups,
                 profile,
@@ -362,18 +362,20 @@ impl WasmRouter {
             })
             .map_err(|e| JsValue::from_str(&format!("Map-matching failed: {e}")))?;
 
-        let wps_json: Vec<serde_json::Value> = waypoints
+        let wps_json: Vec<serde_json::Value> = matched
+            .waypoints
             .into_iter()
             .map(|(lon, lat)| serde_json::json!({ "lon": lon, "lat": lat }))
             .collect();
         let route_val: serde_json::Value =
-            serde_json::from_str(&to_geojson_with_segments(&route, profile_name)).map_err(|e| {
-                JsValue::from_str(&format!("Failed to serialize route GeoJSON: {e}"))
-            })?;
+            serde_json::from_str(&to_geojson_with_segments(&matched.route, profile_name)).map_err(
+                |e| JsValue::from_str(&format!("Failed to serialize route GeoJSON: {e}")),
+            )?;
 
         let out = serde_json::json!({
             "waypoints": wps_json,
             "route": route_val,
+            "report": matched.report,
         });
         Ok(out.to_string())
     }

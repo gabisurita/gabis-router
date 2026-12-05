@@ -1013,6 +1013,7 @@ export const App: React.FC = () => {
         onCompareRobustnessBranch={handleCompareRobustnessOption}
         onUseRobustnessVariant={handleUseRobustnessVariant}
         onCompareRobustnessVariant={handleCompareRobustnessOption}
+        gpxImportDeviations={routing.gpxImportNotice?.report?.deviations ?? []}
       />
 
       <SettingsSection
