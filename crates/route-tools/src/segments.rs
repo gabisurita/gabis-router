@@ -101,10 +101,11 @@ pub fn inspect_nearest_way(
 
         let edge_vec = graph.get_edges(s_id);
         for edge in edge_vec {
-            let edge_min_lon = s_ilon.min(edge.target_lon);
-            let edge_max_lon = s_ilon.max(edge.target_lon);
-            let edge_min_lat = s_ilat.min(edge.target_lat);
-            let edge_max_lat = s_ilat.max(edge.target_lat);
+            let t_pos = edge.target_pos();
+            let edge_min_lon = s_ilon.min(t_pos.lon);
+            let edge_max_lon = s_ilon.max(t_pos.lon);
+            let edge_min_lat = s_ilat.min(t_pos.lat);
+            let edge_max_lat = s_ilat.max(t_pos.lat);
 
             let margin = if edge.is_geometry_empty() { 0 } else { 10_000 };
             if edge_max_lon + margin < min_lon
@@ -159,9 +160,9 @@ pub fn inspect_nearest_way(
                     p1.to_2d(),
                     p2.to_2d(),
                     Point2D::new(source_node.ilon, source_node.ilat),
-                    Point2D::new(edge.target_lon, edge.target_lat),
+                    t_pos,
                 ) {
-                    best_desc = Some((edge.desc_id, edge.is_reverse));
+                    best_desc = Some((edge.desc_id(), edge.is_reverse()));
                     let cur_dlon = (mwp.radius / scales[0]).ceil() as i32 + 50;
                     let cur_dlat = (mwp.radius / scales[1]).ceil() as i32 + 50;
                     min_lon = wp_lon - cur_dlon;

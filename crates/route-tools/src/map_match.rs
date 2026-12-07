@@ -363,10 +363,11 @@ fn snap_track_point_to_road(
         }
 
         for edge in edge_vec {
-            let edge_min_lon = s_pos.lon.min(edge.target_lon);
-            let edge_max_lon = s_pos.lon.max(edge.target_lon);
-            let edge_min_lat = s_pos.lat.min(edge.target_lat);
-            let edge_max_lat = s_pos.lat.max(edge.target_lat);
+            let t_pos = edge.target_pos();
+            let edge_min_lon = s_pos.lon.min(t_pos.lon);
+            let edge_max_lon = s_pos.lon.max(t_pos.lon);
+            let edge_min_lat = s_pos.lat.min(t_pos.lat);
+            let edge_max_lat = s_pos.lat.max(t_pos.lat);
             let margin = if edge.is_geometry_empty() { 0 } else { 10000 };
             if edge_max_lon + margin < min_lon
                 || edge_min_lon - margin > max_lon
@@ -481,7 +482,7 @@ fn snap_track_point_to_road(
                 if evaluated_way.is_none() {
                     lookups
                         .way
-                        .decode_into(&mut way_lookup_buf, edge.is_reverse, desc_bytes);
+                        .decode_into(&mut way_lookup_buf, edge.is_reverse(), desc_bytes);
                     if dedup_idx == 0 && !evaluator.profile.check_start_way_decoded(&way_lookup_buf)
                     {
                         break;
@@ -964,8 +965,9 @@ impl<'a, 'g> CorridorProviderGuard<'a, 'g> {
                 let mut target_coords: Vec<(i32, i32)> = Vec::new();
                 for edges in g_mut.edges.values() {
                     for e in edges {
-                        if e.is_reverse && e.is_geometry_empty() {
-                            target_coords.push((e.target_lon, e.target_lat));
+                        if e.is_reverse() && e.is_geometry_empty() {
+                            let t_pos = e.target_pos();
+                            target_coords.push((t_pos.lon, t_pos.lat));
                         }
                     }
                 }
@@ -1791,7 +1793,7 @@ fn diagnose_point_against_profile(
 
             lookups
                 .way
-                .decode_into(&mut way_buf, edge.is_reverse, desc_bytes);
+                .decode_into(&mut way_buf, edge.is_reverse(), desc_bytes);
             let wc = evaluator.evaluate_way(&way_buf);
             evaluated_edge_for_node = true;
 
@@ -1831,7 +1833,7 @@ fn diagnose_point_against_profile(
                     .unwrap_or(u32::MAX)
             };
             if target_nd_id != u32::MAX {
-                let node_dist = distance(pt_2d, Point2D::new(edge.target_lon, edge.target_lat));
+                let node_dist = distance(pt_2d, edge.target_pos());
                 if node_dist <= 25.0 {
                     if let Some(nd_bytes) = graph.node_descriptions.get(target_nd_id as usize) {
                         lookups.node.decode_into(&mut node_buf, false, nd_bytes);
