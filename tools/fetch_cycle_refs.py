@@ -9,7 +9,7 @@ import sys
 import time
 
 OVERPASS_ENDPOINTS = [
-    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 ]
 
 # Boxes covering Great Britain and Ireland

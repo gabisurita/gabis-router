@@ -182,15 +182,15 @@ chmod +x tools/pmtiles
 
 ## R2 CDN Sync (`sync_r2.py`)
 
-Configures the `gbrouter` Cloudflare R2 bucket (`tiles.surita.dev`, CORS rules, `r2.dev` disabled) and uploads all 7 UK `.rd5` and `.pmtiles` archives, including multipart uploads for files larger than 300 MiB. Runs weekly via [`.github/workflows/sync-r2.yml`](../.github/workflows/sync-r2.yml).
+Configures the `gbrouter` Cloudflare R2 bucket (`tiles.surita.dev`, CORS rules, `r2.dev` disabled) and uploads all 83 UK, Europe, and Sao Paulo `.rd5` segments, the `cycle_routes.pmtiles` overlay built across them, and the 11 UK and Sao Paulo offline `.pmtiles` archives, including multipart uploads for files larger than 290 MiB. Runs weekly via [`.github/workflows/sync-r2.yml`](../.github/workflows/sync-r2.yml).
 
 ```bash
-# Configure bucket + download and upload all 7 UK .rd5 routing segments:
+# Configure bucket, download all 83 .rd5 segments, rebuild cycle_routes.pmtiles, and upload to R2:
 python3 tools/sync_r2.py --setup-bucket --rd5
 
-# Re-extract and upload all 7 UK .pmtiles vector map archives:
+# Re-extract and upload UK + Sao Paulo .pmtiles vector map archives:
 python3 tools/sync_r2.py --pmtiles
 
-# Upload already-present local files without re-downloading:
-python3 tools/sync_r2.py --rd5 --pmtiles --upload-only
+# Upload already-present local cycle_routes.pmtiles and cycle_refs.bin without rebuilding:
+python3 tools/sync_r2.py --cycle-routes --refresh-cycle-refs --upload-only
 ```
