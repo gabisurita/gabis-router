@@ -197,8 +197,8 @@ test('buildSavedRouteRecord, storage helpers, GPX export, and recent library sor
     {
       query: 'sunday',
       inMapView: false,
-      surface: 'all',
-      distance: 'all',
+      surfaces: [],
+      distances: [],
       shape: 'loop',
       source: 'gabis-safe-road',
       sort: 'recent',

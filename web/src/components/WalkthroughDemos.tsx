@@ -83,80 +83,6 @@ const RoutingDemo: React.FC = () => (
   </svg>
 );
 
-const ProfilesCompareDemo: React.FC = () => (
-  <svg
-    className="wt-demo-svg wt-demo-profiles"
-    viewBox="0 0 340 154"
-    fill="none"
-    role="img"
-    aria-label="Animated preview comparing Fast Bike, Safe Road, and Lite Gravel profiles"
-  >
-    <rect x="0" y="0" width="340" height="154" className="wt-map-bg" />
-    <path d="M116 0 L246 0 L232 48 C184 42 146 34 116 0 Z" className="wt-map-park" />
-    <path d="M88 118 C144 90 218 96 274 118 L274 154 L88 154 Z" className="wt-map-park" />
-
-    <g className="wt-map-roads">
-      <path d="M0 64 L340 56" />
-      <path d="M96 0 L84 120" />
-      <path d="M248 0 L256 120" />
-    </g>
-
-    {/* Route 1: Fast Bike (Blue) */}
-    <path
-      d="M42 64 Q170 61 298 56"
-      className="wt-p-line wt-p-line-1"
-      stroke="#2563eb"
-    />
-    {/* Route 2: Safe Road (Magenta) */}
-    <path
-      d="M42 64 C96 24 218 18 298 56"
-      className="wt-p-line wt-p-line-2"
-      stroke="#db2777"
-    />
-    {/* Route 3: Lite Gravel (Emerald) */}
-    <path
-      d="M42 64 C112 98 220 100 298 56"
-      className="wt-p-line wt-p-line-3"
-      stroke="#059669"
-    />
-
-    {/* Endpoints */}
-    <circle cx="42" cy="64" r="8" fill="#16a34a" stroke="#ffffff" strokeWidth="2" />
-    <text x="42" y="67.2" textAnchor="middle" className="wt-pin-label wt-pin-label-sm">
-      A
-    </text>
-    <circle cx="298" cy="56" r="8" fill="#dc2626" stroke="#ffffff" strokeWidth="2" />
-    <text x="298" y="59.2" textAnchor="middle" className="wt-pin-label wt-pin-label-sm">
-      B
-    </text>
-
-    {/* Bottom legend chips */}
-    <g className="wt-p-pill wt-p-pill-1">
-      <rect x="16" y="118" width="96" height="24" rx="7" className="wt-pill-card" />
-      <circle cx="29" cy="130" r="4" fill="#2563eb" />
-      <text x="39" y="133.5" className="wt-pill-text">
-        Fast Bike
-      </text>
-    </g>
-
-    <g className="wt-p-pill wt-p-pill-2">
-      <rect x="122" y="118" width="96" height="24" rx="7" className="wt-pill-card" />
-      <circle cx="135" cy="130" r="4" fill="#db2777" />
-      <text x="145" y="133.5" className="wt-pill-text">
-        Safe Road
-      </text>
-    </g>
-
-    <g className="wt-p-pill wt-p-pill-3">
-      <rect x="228" y="118" width="96" height="24" rx="7" className="wt-pill-card" />
-      <circle cx="241" cy="130" r="4" fill="#059669" />
-      <text x="251" y="133.5" className="wt-pill-text">
-        Lite Gravel
-      </text>
-    </g>
-  </svg>
-);
-
 const ProfileEditorDemo: React.FC = () => (
   <svg
     className="wt-demo-svg wt-demo-editor"
@@ -391,13 +317,86 @@ const VariantsDemo: React.FC = () => (
   </svg>
 );
 
-const LibraryExportDemo: React.FC = () => (
+const SaveExportDemo: React.FC = () => (
   <svg
     className="wt-demo-svg wt-demo-library"
     viewBox="0 0 340 154"
     fill="none"
     role="img"
-    aria-label="Animated preview of browsing routes in the library and exporting GPX"
+    aria-label="Animated preview of exporting GPX, saving locally, and copying a share link"
+  >
+    <rect x="0" y="0" width="340" height="154" className="wt-stage-bg" />
+
+    {/* Left route preview card */}
+    <defs>
+      <clipPath id="wt-save-map-clip">
+        <rect x="12" y="14" width="144" height="94" rx="8" />
+      </clipPath>
+    </defs>
+    <rect x="12" y="14" width="144" height="94" rx="8" className="wt-map-bg" />
+    <g clipPath="url(#wt-save-map-clip)">
+      <path d="M12 14 L104 14 C90 42 54 48 12 58 Z" className="wt-map-park" />
+      <path d="M28 96 C66 80 110 98 156 76 L156 108 L12 108 Z" className="wt-map-water" />
+      <path
+        d="M30 82 C54 64 78 44 104 48 C120 50 132 36 142 32"
+        stroke="#2563eb"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <circle cx="30" cy="82" r="5.5" fill="#16a34a" stroke="#ffffff" strokeWidth="1.8" />
+      <circle cx="142" cy="32" r="5.5" fill="#dc2626" stroke="#ffffff" strokeWidth="1.8" />
+    </g>
+    <rect x="12" y="14" width="144" height="94" rx="8" className="wt-frame-stroke" />
+
+    <rect x="12" y="114" width="144" height="26" rx="7" className="wt-subcard" />
+    <text x="22" y="130.5" className="wt-card-title">
+      Tooting → Richmond
+    </text>
+
+    {/* Right Save & export menu items */}
+    <g className="wt-l-card wt-l-card-1">
+      <rect x="166" y="14" width="162" height="38" rx="7" className="wt-subcard" />
+      <circle cx="180" cy="33" r="4" fill="#2563eb" />
+      <text x="191" y="30" className="wt-card-title">
+        Export GPX
+      </text>
+      <text x="191" y="43" className="wt-card-meta">
+        Track file for bike GPS
+      </text>
+    </g>
+
+    <g className="wt-l-card wt-l-card-2">
+      <rect x="166" y="58" width="162" height="38" rx="7" className="wt-subcard" />
+      <circle cx="180" cy="77" r="4" fill="#059669" />
+      <text x="191" y="74" className="wt-card-title">
+        Save to library
+      </text>
+      <text x="191" y="87" className="wt-card-meta">
+        Stored locally on device
+      </text>
+    </g>
+
+    <g className="wt-l-card wt-l-card-3">
+      <rect x="166" y="102" width="162" height="38" rx="7" className="wt-subcard" />
+      <circle cx="180" cy="121" r="4" fill="#db2777" />
+      <text x="191" y="118" className="wt-card-title">
+        Copy share link
+      </text>
+      <text x="191" y="131" className="wt-card-meta">
+        Opens this exact route
+      </text>
+    </g>
+  </svg>
+);
+
+const LibraryDemo: React.FC = () => (
+  <svg
+    className="wt-demo-svg wt-demo-library"
+    viewBox="0 0 340 154"
+    fill="none"
+    role="img"
+    aria-label="Animated preview of filtering routes in the library and previewing tracks on the map"
   >
     <rect x="0" y="0" width="340" height="154" className="wt-stage-bg" />
 
@@ -415,7 +414,7 @@ const LibraryExportDemo: React.FC = () => (
 
     <g className="wt-l-card wt-l-card-2">
       <rect x="12" y="58" width="136" height="36" rx="7" className="wt-subcard" />
-      <circle cx="25" cy="72" r="4" fill="#db2777" />
+      <circle cx="25" cy="72" r="4" fill="#d97706" />
       <text x="35" y="75" className="wt-card-title">
         Chilterns
       </text>
@@ -431,7 +430,7 @@ const LibraryExportDemo: React.FC = () => (
         Thames Path
       </text>
       <text x="35" y="131" className="wt-card-meta">
-        32 km · Car-free
+        32 km · Traffic-free
       </text>
     </g>
 
@@ -452,10 +451,10 @@ const LibraryExportDemo: React.FC = () => (
         stroke="#2563eb"
         className="wt-l-track wt-l-track-1"
       />
-      {/* Track 2: Hills (Magenta) */}
+      {/* Track 2: Hills (Amber) */}
       <path
         d="M242 28 C264 36 274 62 308 42"
-        stroke="#db2777"
+        stroke="#d97706"
         className="wt-l-track wt-l-track-2"
       />
       {/* Track 3: River path (Emerald) */}
@@ -467,20 +466,20 @@ const LibraryExportDemo: React.FC = () => (
     </g>
     <rect x="158" y="14" width="170" height="94" rx="8" className="wt-frame-stroke" />
 
-    {/* Bottom action chips */}
-    <rect x="158" y="116" width="52" height="22" rx="6" className="wt-pill-card" />
-    <text x="184" y="130" textAnchor="middle" className="wt-pill-text">
-      Save
+    {/* Bottom multi-select filter chips */}
+    <rect x="158" y="116" width="46" height="22" rx="6" className="wt-pill-accent" />
+    <text x="181" y="130" textAnchor="middle" className="wt-pill-accent-text">
+      Road
     </text>
 
-    <rect x="216" y="116" width="52" height="22" rx="6" className="wt-pill-card" />
-    <text x="242" y="130" textAnchor="middle" className="wt-pill-text">
-      Share
+    <rect x="209" y="116" width="70" height="22" rx="6" className="wt-pill-accent" />
+    <text x="244" y="130" textAnchor="middle" className="wt-pill-accent-text">
+      Gravel
     </text>
 
-    <rect x="274" y="116" width="54" height="22" rx="6" className="wt-pill-accent" />
-    <text x="301" y="130" textAnchor="middle" className="wt-pill-accent-text">
-      GPX
+    <rect x="284" y="116" width="44" height="22" rx="6" className="wt-pill-card" />
+    <text x="306" y="130" textAnchor="middle" className="wt-pill-text">
+      Loop
     </text>
   </svg>
 );
@@ -536,16 +535,16 @@ export const WalkthroughDemo: React.FC<WalkthroughDemoProps> = ({ stepId }) => {
   switch (stepId) {
     case 'routing':
       return <RoutingDemo />;
-    case 'profiles':
-      return <ProfilesCompareDemo />;
-    case 'profile-editor':
-      return <ProfileEditorDemo />;
     case 'route-inspector':
       return <RouteInspectorDemo />;
-    case 'variants':
+    case 'compare-tune':
       return <VariantsDemo />;
-    case 'library-export':
-      return <LibraryExportDemo />;
+    case 'profile-editor':
+      return <ProfileEditorDemo />;
+    case 'save-export':
+      return <SaveExportDemo />;
+    case 'menu-library':
+      return <LibraryDemo />;
     case 'map-offline':
       return <MapOfflineDemo />;
     default:

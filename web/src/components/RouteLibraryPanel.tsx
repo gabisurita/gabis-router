@@ -12,7 +12,7 @@ import {
   type LibraryRoute,
   type LibrarySort,
   type LibrarySource,
-  type LibrarySurface,
+  type LibrarySurfaceCategory,
 } from '../utils/route-library.ts';
 import { savedRouteToGpx, type SavedRouteRecord } from '../utils/saved-routes.ts';
 import { Icon } from './common/Icon.tsx';
@@ -47,7 +47,6 @@ interface RouteLibraryPanelProps {
   isRoutingBusy: boolean;
   units: Units;
   onFlyTo?: (lon: number, lat: number, minZoom?: number) => void;
-  onClose: () => void;
 }
 
 const PAGE_STEP = 60;
@@ -107,7 +106,6 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
   isRoutingBusy,
   units,
   onFlyTo,
-  onClose,
 }) => {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const [busyRouteAction, setBusyRouteAction] = useState<string | null>(null);
@@ -137,8 +135,8 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
     activeTab,
     filters.query,
     filters.inMapView,
-    filters.surface,
-    filters.distance,
+    filters.surfaces,
+    filters.distances,
     filters.shape,
     filters.source,
     filters.sort,
@@ -169,16 +167,16 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
 
   const hasActiveFilters =
     filters.query.trim().length > 0 ||
-    filters.surface !== 'all' ||
-    filters.distance !== 'all' ||
+    filters.surfaces.length > 0 ||
+    filters.distances.length > 0 ||
     filters.shape !== 'all' ||
     filters.source !== 'all';
 
   const resetFilters = () => {
     onChangeFilters({
       query: '',
-      surface: 'all',
-      distance: 'all',
+      surfaces: [],
+      distances: [],
       shape: 'all',
       source: 'all',
     });
@@ -247,27 +245,43 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
   const distanceOptions: Array<{ id: DistanceBucket; label: string }> =
     units === 'imperial'
       ? [
-          { id: 'all', label: 'Any length' },
           { id: 'short', label: '< 30 mi' },
           { id: 'medium', label: '30-62 mi' },
           { id: 'long', label: '62-125 mi' },
           { id: 'ultra', label: '125+ mi' },
         ]
       : [
-          { id: 'all', label: 'Any length' },
           { id: 'short', label: '< 50 km' },
           { id: 'medium', label: '50-100 km' },
           { id: 'long', label: '100-200 km' },
           { id: 'ultra', label: '200+ km' },
         ];
 
-  const surfaceOptions: Array<{ id: 'all' | LibrarySurface; label: string }> = [
-    { id: 'all', label: 'All surfaces' },
+  const surfaceOptions: Array<{ id: LibrarySurfaceCategory; label: string }> = [
     { id: 'road', label: 'Road' },
-    { id: 'mixed', label: 'Mixed' },
-    { id: 'gravel', label: 'Gravel' },
+    { id: 'gravel-mixed', label: 'Gravel & mixed' },
     { id: 'traffic-free', label: 'Traffic-free' },
   ];
+
+  const handleToggleSurface = (id: LibrarySurfaceCategory) => {
+    const exists = filters.surfaces.includes(id);
+    const next = exists
+      ? filters.surfaces.filter((s) => s !== id)
+      : [...filters.surfaces, id];
+    onChangeFilters({
+      surfaces: next.length === surfaceOptions.length ? [] : next,
+    });
+  };
+
+  const handleToggleDistance = (id: DistanceBucket) => {
+    const exists = filters.distances.includes(id);
+    const next = exists
+      ? filters.distances.filter((d) => d !== id)
+      : [...filters.distances, id];
+    onChangeFilters({
+      distances: next.length === distanceOptions.length ? [] : next,
+    });
+  };
 
   const visibleSlice = filteredRoutes.slice(0, visibleLimit);
 
@@ -284,17 +298,6 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
               </span>
             )}
           </div>
-          <button
-            id="btn-close-route-library"
-            type="button"
-            className="collapse-btn rl-close-btn"
-            title="Close Route Library"
-            aria-label="Close Route Library"
-            onClick={onClose}
-          >
-            <span className="rl-close-label">Done</span>
-            <Icon name="close" size={15} />
-          </button>
         </div>
 
         {onChangeTab && (
@@ -437,33 +440,58 @@ export const RouteLibraryPanel: React.FC<RouteLibraryPanelProps> = ({
 
         <div className="rl-chips-group">
           <div className="rl-chip-row" role="group" aria-label="Surface filter">
-            {surfaceOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`rl-chip ${filters.surface === opt.id ? 'active' : ''}`}
-                onClick={() => onChangeFilters({ surface: opt.id })}
-              >
-                {opt.id !== 'all' && <span className={`rl-surf-dot surf-${opt.id}`} />}
-                <span>{opt.label}</span>
-              </button>
-            ))}
+            <button
+              type="button"
+              className={`rl-chip ${filters.surfaces.length === 0 ? 'active' : ''}`}
+              aria-pressed={filters.surfaces.length === 0}
+              onClick={() => onChangeFilters({ surfaces: [] })}
+            >
+              <span>All surfaces</span>
+            </button>
+            {surfaceOptions.map((opt) => {
+              const isSelected = filters.surfaces.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`rl-chip ${isSelected ? 'active' : ''}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleToggleSurface(opt.id)}
+                >
+                  <span className={`rl-surf-dot surf-${opt.id}`} />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="rl-chip-row" role="group" aria-label="Distance and shape filter">
-            {distanceOptions.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`rl-chip ${filters.distance === opt.id ? 'active' : ''}`}
-                onClick={() => onChangeFilters({ distance: opt.id })}
-              >
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              className={`rl-chip ${filters.distances.length === 0 ? 'active' : ''}`}
+              aria-pressed={filters.distances.length === 0}
+              onClick={() => onChangeFilters({ distances: [] })}
+            >
+              Any length
+            </button>
+            {distanceOptions.map((opt) => {
+              const isSelected = filters.distances.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`rl-chip ${isSelected ? 'active' : ''}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleToggleDistance(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
             <button
               type="button"
               className={`rl-chip ${filters.shape === 'loop' ? 'active' : ''}`}
+              aria-pressed={filters.shape === 'loop'}
               title="Only show circular loop routes"
               onClick={() =>
                 onChangeFilters({ shape: filters.shape === 'loop' ? 'all' : 'loop' })

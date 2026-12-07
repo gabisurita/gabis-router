@@ -47,6 +47,7 @@ import {
   markWalkthroughSeen,
   shouldAutoStartWalkthrough,
   WALKTHROUGH_DEMO_WAYPOINTS,
+  type WalkthroughOpenMenu,
   type WalkthroughStep,
 } from './utils/walkthrough.ts';
 import { useRouting } from './hooks/useRouting.ts';
@@ -147,6 +148,7 @@ export const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
   const [isWalkthroughOpen, setIsWalkthroughOpen] = useState<boolean>(false);
+  const [walkthroughMenu, setWalkthroughMenu] = useState<WalkthroughOpenMenu | null>(null);
   const preWalkthroughUiRef = useRef<{
     controlsCollapsed: boolean;
     profileEditorOpen: boolean;
@@ -173,8 +175,8 @@ export const App: React.FC = () => {
   const [curatedFilters, setCuratedFilters] = useState<LibraryFilterState>({
     query: '',
     inMapView: true,
-    surface: 'all',
-    distance: 'all',
+    surfaces: [],
+    distances: [],
     shape: 'all',
     source: 'all',
     sort: 'nearby',
@@ -182,8 +184,8 @@ export const App: React.FC = () => {
   const [savedFilters, setSavedFilters] = useState<LibraryFilterState>({
     query: '',
     inMapView: false,
-    surface: 'all',
-    distance: 'all',
+    surfaces: [],
+    distances: [],
     shape: 'all',
     source: 'all',
     sort: 'recent',
@@ -858,6 +860,7 @@ export const App: React.FC = () => {
   const handleCloseWalkthrough = useCallback(() => {
     markWalkthroughSeen();
     setIsWalkthroughOpen(false);
+    setWalkthroughMenu(null);
     const saved = preWalkthroughUiRef.current;
     preWalkthroughUiRef.current = null;
     if (walkthroughDemoActiveRef.current) {
@@ -874,6 +877,7 @@ export const App: React.FC = () => {
 
   const handlePrepareWalkthroughStep = useCallback(
     (step: WalkthroughStep) => {
+      setWalkthroughMenu(step.openMenu ?? null);
       if (step.demonstratesRoute) {
         const canLoadDemo = !(offline.isOfflineMode && !offline.bundleStatus.ready);
         if (
@@ -960,6 +964,7 @@ export const App: React.FC = () => {
         routing={routing}
         offline={offline}
         isCollapsed={isControlsCollapsed}
+        forcedMenu={isWalkthroughOpen ? walkthroughMenu : null}
         onToggleCollapse={() => {
           setIsControlsCollapsed((prev) => {
             const next = !prev;
@@ -982,36 +987,57 @@ export const App: React.FC = () => {
           setIsControlsCollapsed(false);
         }}
         isRouteLibraryOpen={isRouteLibraryOpen}
+        libraryTab={libraryTab}
+        onOpenPlanner={() => {
+          setHoveredLibraryRoute(null);
+          setIsRouteLibraryOpen(false);
+          setIsProfileEditorOpen(false);
+          setIsControlsCollapsed(false);
+        }}
         onToggleRouteLibrary={() => {
-          setIsRouteLibraryOpen((prev) => {
-            const next = !prev;
-            if (next) {
-              setIsProfileEditorOpen(false);
-              if (isMobileViewport()) {
-                setIsRouteInfoCollapsed(true);
-              }
-              const map = mapInstanceRef.current;
-              if (map) {
-                const b = map.getBounds();
-                const c = map.getCenter();
-                setMapBounds({
-                  west: b.getWest(),
-                  south: b.getSouth(),
-                  east: b.getEast(),
-                  north: b.getNorth(),
-                });
-                setMapCenter({ lat: c.lat, lon: c.lng });
-              }
-            } else {
-              setHoveredLibraryRoute(null);
-            }
-            return next;
-          });
+          setLibraryTab('curated');
+          setSelectedLibraryRouteId(null);
+          setHoveredLibraryRoute(null);
+          setIsProfileEditorOpen(false);
+          if (isMobileViewport()) {
+            setIsRouteInfoCollapsed(true);
+          }
+          const map = mapInstanceRef.current;
+          if (map) {
+            const b = map.getBounds();
+            const c = map.getCenter();
+            setMapBounds({
+              west: b.getWest(),
+              south: b.getSouth(),
+              east: b.getEast(),
+              north: b.getNorth(),
+            });
+            setMapCenter({ lat: c.lat, lon: c.lng });
+          }
+          setIsRouteLibraryOpen(true);
           setIsControlsCollapsed(false);
         }}
         onOpenSavedLibrary={handleOpenSavedLibrary}
+        savedRouteCount={savedRoutes.length}
         activeSavedRoute={activeSavedRoute}
         onSaveCurrentRoute={handleSaveCurrentRoute}
+        isVariantsOpen={robustness.isOpen}
+        variantsPhase={robustness.phase}
+        variantsProgress={{ completed: robustness.completed, total: robustness.total }}
+        variantsCount={
+          robustness.visibleAnalysis
+            ? robustness.viewMode === 'segments'
+              ? robustness.visibleAnalysis.branches.length
+              : robustness.visibleAnalysis.corridors.length
+            : undefined
+        }
+        onToggleVariants={() => {
+          const opening = !robustness.isOpen;
+          robustness.toggleOpen();
+          if (opening && isMobileViewport()) {
+            setIsControlsCollapsed(true);
+          }
+        }}
         routeLibraryNode={
           <RouteLibraryPanel
             activeTab={libraryTab}
@@ -1041,10 +1067,6 @@ export const App: React.FC = () => {
             isRoutingBusy={routing.isRouting}
             units={settings.units}
             onFlyTo={handleFlyTo}
-            onClose={() => {
-              setHoveredLibraryRoute(null);
-              setIsRouteLibraryOpen(false);
-            }}
           />
         }
         onOpenSettings={() => {
@@ -1173,7 +1195,7 @@ export const App: React.FC = () => {
         hasRoute={Boolean(routing.currentRoute)}
         isRouting={routing.isRouting}
         routingStatus={routing.status}
-        layoutTrigger={`${Boolean(routing.currentRoute)}:${routing.isRouting}:${isRouteInfoCollapsed}:${isControlsCollapsed}`}
+        layoutTrigger={`${Boolean(routing.currentRoute)}:${routing.isRouting}:${isRouteInfoCollapsed}:${isControlsCollapsed}:${walkthroughMenu ?? ''}`}
       />
     </PopoverProvider>
   );

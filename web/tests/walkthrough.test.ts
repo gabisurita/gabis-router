@@ -32,10 +32,10 @@ test('WALKTHROUGH_STEPS has 7 distinct, well-formed steps in beginner-to-advance
     [
       'routing',
       'route-inspector',
-      'variants',
-      'profiles',
+      'compare-tune',
       'profile-editor',
-      'library-export',
+      'save-export',
+      'menu-library',
       'map-offline',
     ],
   );
@@ -43,6 +43,10 @@ test('WALKTHROUGH_STEPS has 7 distinct, well-formed steps in beginner-to-advance
   assert.match(WALKTHROUGH_STEPS[0].downloadConsentNote || '', /by continuing, you agree/i);
   assert.equal(WALKTHROUGH_STEPS[1].demonstratesRoute, true);
   assert.equal(WALKTHROUGH_STEPS[2].demonstratesRoute, true);
+  assert.equal(WALKTHROUGH_STEPS[2].openMenu, 'compare');
+  assert.equal(WALKTHROUGH_STEPS[3].openMenu, 'compare');
+  assert.equal(WALKTHROUGH_STEPS[4].openMenu, 'export');
+  assert.equal(WALKTHROUGH_STEPS[5].openMenu, 'app');
   assert.equal(WALKTHROUGH_DEMO_WAYPOINTS.length, 2);
   assert.ok(WALKTHROUGH_DESKTOP_CARD_WIDTH >= 440);
   for (const step of WALKTHROUGH_STEPS) {

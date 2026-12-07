@@ -25,7 +25,8 @@ interface WaypointListProps {
   onClearEditingWaypoint?: () => void;
   getMapCenter?: () => { lat: number; lon: number };
   onSetWaypointAt: (index: number, point: LatLon, mode: 'replace' | 'insert-start' | 'append') => void;
-  onUseMyLocationAt?: (onResolved: (point: LatLon) => void) => void;
+  onUseMyLocationAt?: (onResolved: (point: LatLon) => void, rowKey?: string) => void;
+  locatingRowKey?: string | null;
   onReorder: (fromIndex: number, toIndex: number) => void;
   onReverse?: () => void;
   onRemove: (index: number) => void;
@@ -34,6 +35,7 @@ interface WaypointListProps {
   onUpdateAvoidAreaRadius?: (index: number, radius: number) => void;
   onClearAvoidAreas?: () => void;
   onFlyTo?: (lon: number, lat: number) => void;
+  inlineActions?: React.ReactNode;
 }
 
 interface DisplayRow {
@@ -54,6 +56,7 @@ export const WaypointList: React.FC<WaypointListProps> = ({
   getMapCenter,
   onSetWaypointAt,
   onUseMyLocationAt,
+  locatingRowKey = null,
   onReorder,
   onReverse,
   onRemove,
@@ -62,6 +65,7 @@ export const WaypointList: React.FC<WaypointListProps> = ({
   onUpdateAvoidAreaRadius,
   onClearAvoidAreas,
   onFlyTo,
+  inlineActions,
 }) => {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; isAbove: boolean } | null>(null);
@@ -622,12 +626,26 @@ export const WaypointList: React.FC<WaypointListProps> = ({
             rowClass += dropTarget.isAbove ? ' drop-above' : ' drop-below';
           }
 
+          const isLocating = locatingRowKey !== null;
+          const isRowLocating = locatingRowKey === row.rowKey;
           const canOfferMyLocation =
             Boolean(onUseMyLocationAt) && (!hasTyped || inputValue.trim().length === 0);
           const showInlineLocateBtn =
-            Boolean(onUseMyLocationAt) && (isActive ? inputValue.trim().length === 0 : !w);
+            Boolean(onUseMyLocationAt) &&
+            (isRowLocating || (isActive ? inputValue.trim().length === 0 : !w));
           const showDropdown =
-            isActive && (results.length > 0 || Boolean(searchStatus) || canOfferMyLocation);
+            isActive &&
+            !isRowLocating &&
+            (results.length > 0 || Boolean(searchStatus) || canOfferMyLocation);
+
+          const triggerRowLocate = () => {
+            if (!onUseMyLocationAt || isLocating) return;
+            setActiveRowIdx(null);
+            setHasTyped(false);
+            setResults([]);
+            setSearchStatus('');
+            onUseMyLocationAt((pt) => applyWaypointForRowRef.current(rIdx, pt), row.rowKey);
+          };
 
           return (
             <div
@@ -669,8 +687,12 @@ export const WaypointList: React.FC<WaypointListProps> = ({
               </div>
 
               <div className="wp-input-col">
-                <div className={`wp-input-pill ${isActive ? 'is-focused' : ''}`}>
-                  {isRowGeocoding && !isActive ? (
+                <div
+                  className={`wp-input-pill ${isActive ? 'is-focused' : ''} ${
+                    isRowLocating ? 'is-locating' : ''
+                  }`}
+                >
+                  {isRowGeocoding && !isActive && !isRowLocating ? (
                     <div
                       className="wp-loading-placeholder"
                       title={`Looking up address for ${coordStr}`}
@@ -684,8 +706,9 @@ export const WaypointList: React.FC<WaypointListProps> = ({
                       id={rIdx === 0 ? 'input-place-search' : undefined}
                       type="text"
                       className="wp-pill-input"
-                      value={isActive ? inputValue : displayName}
-                      placeholder={row.placeholder}
+                      value={isRowLocating ? '' : isActive ? inputValue : displayName}
+                      placeholder={isRowLocating ? 'Finding your location...' : row.placeholder}
+                      disabled={isRowLocating}
                       autoComplete="off"
                       onFocus={() => handleFocusRow(rIdx)}
                       onChange={(e) => {
@@ -701,20 +724,37 @@ export const WaypointList: React.FC<WaypointListProps> = ({
                     <button
                       id={rIdx === 0 ? 'btn-my-location' : `btn-my-location-${rIdx}`}
                       type="button"
-                      className="wp-pill-action-btn"
-                      title="Use my current location"
-                      aria-label="Use my current location"
+                      className={`wp-pill-action-btn ${isRowLocating ? 'is-locating' : ''}`}
+                      disabled={isLocating}
+                      aria-busy={isRowLocating}
+                      title={
+                        isRowLocating
+                          ? 'Finding your location...'
+                          : isLocating
+                            ? 'Already finding your location...'
+                            : 'Use my current location'
+                      }
+                      aria-label={
+                        isRowLocating ? 'Finding your location' : 'Use my current location'
+                      }
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onUseMyLocationAt((pt) => applyWaypointForRowRef.current(rIdx, pt));
+                        triggerRowLocate();
                       }}
                     >
-                      <Icon name="locate" size={14} />
+                      {isRowLocating ? (
+                        <span className="status-spinner status-spinner-sm" aria-hidden="true" />
+                      ) : (
+                        <Icon name="locate" size={14} />
+                      )}
                     </button>
                   )}
 
-                  {(w || (isActive && inputValue.length > 0) || (isAddingStop && rIdx === rows.length - 1)) && (
+                  {!isRowLocating &&
+                    (w ||
+                      (isActive && inputValue.length > 0) ||
+                      (isAddingStop && rIdx === rows.length - 1)) && (
                     <button
                       type="button"
                       className="wp-pill-action-btn wp-pill-clear-btn"
@@ -750,15 +790,22 @@ export const WaypointList: React.FC<WaypointListProps> = ({
                       <div
                         role="option"
                         aria-selected={false}
-                        className="search-item wp-UseLocation-item"
+                        aria-disabled={isLocating}
+                        className={`search-item wp-UseLocation-item ${isLocating ? 'is-disabled' : ''}`}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          onUseMyLocationAt((pt) => applyWaypointForRowRef.current(rIdx, pt));
+                          triggerRowLocate();
                         }}
                       >
-                        <Icon name="locate" size={14} className="wp-loc-opt-icon" />
+                        {isLocating ? (
+                          <span className="status-spinner status-spinner-sm" aria-hidden="true" />
+                        ) : (
+                          <Icon name="locate" size={14} className="wp-loc-opt-icon" />
+                        )}
                         <div className="search-item-info">
-                          <span className="search-item-title">Your location</span>
+                          <span className="search-item-title">
+                            {isLocating ? 'Finding your location...' : 'Your location'}
+                          </span>
                         </div>
                       </div>
                     )}
@@ -793,14 +840,13 @@ export const WaypointList: React.FC<WaypointListProps> = ({
 
         </div>
 
-        {onReverse && (
+        {onReverse && n >= 2 && (
           <button
             id="btn-reverse-route"
             type="button"
             className="waypoints-reverse-btn"
             title="Reverse route direction"
             aria-label="Reverse route"
-            disabled={n < 2}
             onClick={onReverse}
           >
             <Icon name="reverse" size={14} />
@@ -808,26 +854,33 @@ export const WaypointList: React.FC<WaypointListProps> = ({
         )}
       </div>
 
-      {n >= 2 && !isAddingStop && (
-        <button
-          id="btn-add-waypoint"
-          type="button"
-          className="wp-add-stop-row"
-          onClick={() => {
-            setIsAddingStop(true);
-            setActiveRowIdx(n);
-            setInputValue('');
-            setHasTyped(false);
-            setResults([]);
-            setSearchStatus('');
-          }}
-        >
-          <span className="wp-drag-handle is-disabled" aria-hidden="true" />
-          <span className="wp-add-stop-badge" aria-hidden="true">
-            +
-          </span>
-          <span className="wp-add-stop-label">Add waypoint</span>
-        </button>
+      {((n >= 2 && !isAddingStop) || inlineActions) && (
+        <div className="wp-footer-row">
+          {n >= 2 && !isAddingStop ? (
+            <button
+              id="btn-add-waypoint"
+              type="button"
+              className="wp-add-stop-row"
+              onClick={() => {
+                setIsAddingStop(true);
+                setActiveRowIdx(n);
+                setInputValue('');
+                setHasTyped(false);
+                setResults([]);
+                setSearchStatus('');
+              }}
+            >
+              <span className="wp-drag-handle is-disabled" aria-hidden="true" />
+              <span className="wp-add-stop-badge" aria-hidden="true">
+                +
+              </span>
+              <span className="wp-add-stop-label">Add stop</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {inlineActions}
+        </div>
       )}
 
       {avoidAreas.length > 0 && (

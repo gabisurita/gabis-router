@@ -1,7 +1,13 @@
 import { haversine } from './geo.ts';
 
 export type LibrarySurface = 'road' | 'mixed' | 'gravel' | 'traffic-free';
+export type LibrarySurfaceCategory = 'road' | 'gravel-mixed' | 'traffic-free';
 export type LibraryTerrain = 'flat' | 'rolling' | 'hilly';
+
+export function surfaceToCategory(surf: LibrarySurface): LibrarySurfaceCategory {
+  if (surf === 'gravel' || surf === 'mixed') return 'gravel-mixed';
+  return surf;
+}
 
 export interface LibrarySource {
   slug: string;
@@ -101,15 +107,15 @@ export interface MapBoundsBox {
   north: number;
 }
 
-export type DistanceBucket = 'all' | 'short' | 'medium' | 'long' | 'ultra';
+export type DistanceBucket = 'short' | 'medium' | 'long' | 'ultra';
 export type ShapeFilter = 'all' | 'loop' | 'p2p';
 export type LibrarySort = 'recent' | 'nearby' | 'shortest' | 'longest' | 'climbing';
 
 export interface LibraryFilterState {
   query: string;
   inMapView: boolean;
-  surface: 'all' | LibrarySurface;
-  distance: DistanceBucket;
+  surfaces: LibrarySurfaceCategory[];
+  distances: DistanceBucket[];
   shape: ShapeFilter;
   source: string;
   sort: LibrarySort;
@@ -298,10 +304,13 @@ export function filterAndSortLibraryRoutes(
     if (filters.inMapView && mapBounds && !routeIntersectsBounds(r, mapBounds)) {
       return false;
     }
-    if (filters.surface !== 'all' && r.surf !== filters.surface) {
+    if (filters.surfaces.length > 0 && !filters.surfaces.includes(surfaceToCategory(r.surf))) {
       return false;
     }
-    if (!matchesDistanceBucket(r.km, filters.distance)) {
+    if (
+      filters.distances.length > 0 &&
+      !filters.distances.some((bucket) => matchesDistanceBucket(r.km, bucket))
+    ) {
       return false;
     }
     if (filters.shape === 'loop' && !r.loop) {

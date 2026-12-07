@@ -74,22 +74,24 @@ test('extractRouteWarnings detects dismount warnings and ignores short crossings
   assert.equal(warnings[1].distanceM, 45);
 });
 
-test('extractRouteWarnings detects dangerous road warnings and ignores short <100m junctions', () => {
+test('extractRouteWarnings separates high-speed roads from heavy-traffic low-speed roads and ignores short <100m junctions', () => {
   const route = makeStraightRoute([
-    makeMsgRow(60, 'highway=motorway'), // motorway prohibition -> reported even under 100m
+    makeMsgRow(60, 'highway=motorway'), // motorway prohibition -> high_speed_road even under 100m
     makeMsgRow(200, 'highway=residential'),
     makeMsgRow(50, 'highway=trunk maxspeed=96'), // < 100m trunk junction -> ignored
     makeMsgRow(200, 'highway=residential'),
-    makeMsgRow(140, 'highway=trunk maxspeed=96'), // >= 100m trunk -> warning
-    makeMsgRow(200, 'highway=trunk lit=yes maxspeed=48'), // urban lit 30mph trunk -> no warning
-    makeMsgRow(150, 'highway=primary maxspeed=96 estimated_traffic_class=5'), // >= 100m busy road -> warning
+    makeMsgRow(140, 'highway=trunk maxspeed=96'), // >= 100m fast trunk -> high_speed_road
+    makeMsgRow(200, 'highway=trunk lit=yes maxspeed=48'), // urban lit 30mph trunk without heavy traffic -> no warning
+    makeMsgRow(150, 'highway=primary maxspeed=96 estimated_traffic_class=5'), // >= 100m 60mph busy road -> high_speed_road
     makeMsgRow(150, 'highway=primary maxspeed=96 estimated_traffic_class=5 cycleway=track'), // has cycle track -> no warning
+    makeMsgRow(160, 'highway=primary maxspeed=32 estimated_traffic_class=6'), // 20mph heavy traffic -> heavy_traffic (NOT high_speed_road)
+    makeMsgRow(160, 'highway=primary maxspeed=32 estimated_traffic_class=6 busway=lane'), // bus lane -> no warning
   ]);
 
   const warnings = extractRouteWarnings(route);
   assert.deepEqual(
     warnings.map((w) => w.kind),
-    ['dangerous_road', 'dangerous_road', 'dangerous_road'],
+    ['high_speed_road', 'high_speed_road', 'high_speed_road', 'heavy_traffic'],
   );
   assert.ok(warnings[0].detail.includes('Motorway'));
   assert.equal(warnings[0].isProhibition, true);
@@ -100,6 +102,10 @@ test('extractRouteWarnings detects dangerous road warnings and ignores short <10
   assert.ok(warnings[2].detail.includes('Fast busy road'));
   assert.equal(warnings[2].isProhibition, false);
   assert.equal(warnings[2].color, WARNING_COLOR_YELLOW);
+  assert.equal(warnings[3].label, 'Heavy Traffic');
+  assert.ok(warnings[3].detail.includes('20 mph'));
+  assert.equal(warnings[3].isProhibition, false);
+  assert.equal(warnings[3].color, WARNING_COLOR_YELLOW);
 });
 
 test('extractRouteWarnings detects ferry and ford crossings from way and node tags', () => {
@@ -216,12 +222,12 @@ test('extractRouteWarnings detects short out-and-back U-turn rollbacks and match
   assert.ok(warnings[0].detail.includes('Waypoint 1'));
 });
 
-test('extractRouteWarnings merges consecutive dangerous_road warnings of the same type across <=500m gaps', () => {
+test('extractRouteWarnings merges consecutive heavy_traffic warnings across <=500m gaps', () => {
   const route = makeStraightRoute([
     makeMsgRow(500, 'highway=residential'),
-    makeMsgRow(250, 'highway=primary estimated_traffic_class=6'), // 500..750
-    makeMsgRow(150, 'highway=primary estimated_traffic_class=6 busway=lane'), // 150m bus-lane gap
-    makeMsgRow(200, 'highway=primary estimated_traffic_class=6'), // 900..1100
+    makeMsgRow(250, 'highway=primary maxspeed=32 estimated_traffic_class=6'), // 500..750
+    makeMsgRow(150, 'highway=primary maxspeed=32 estimated_traffic_class=6 busway=lane'), // 150m bus-lane gap
+    makeMsgRow(200, 'highway=primary maxspeed=48 estimated_traffic_class=6'), // 900..1100
     makeMsgRow(420, 'highway=primary estimated_traffic_class=6 cycleway=lane'), // 420m cycle-lane gap
     makeMsgRow(300, 'highway=primary estimated_traffic_class=6'), // 1520..1820
     makeMsgRow(600, 'highway=residential'), // >500m gap -> next should stay separate
@@ -234,10 +240,11 @@ test('extractRouteWarnings merges consecutive dangerous_road warnings of the sam
 
   const warnings = extractRouteWarnings(route);
   assert.equal(warnings.length, 2);
-  assert.equal(warnings[0].kind, 'dangerous_road');
+  assert.equal(warnings[0].kind, 'heavy_traffic');
   assert.equal(warnings[0].from, 500);
   assert.equal(warnings[0].to, 1820);
   assert.equal(warnings[0].distanceM, 750); // 250 + 200 + 300 actual flagged meters
+  assert.equal(warnings[1].kind, 'heavy_traffic');
   assert.equal(warnings[1].from, 2420);
   assert.equal(warnings[1].to, 2600);
   assert.equal(warnings[1].distanceM, 180);

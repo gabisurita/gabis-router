@@ -13,13 +13,14 @@ export const WALKTHROUGH_DEMO_WAYPOINTS: readonly LatLon[] = [
 export type WalkthroughStepId =
   | 'routing'
   | 'route-inspector'
-  | 'variants'
-  | 'profiles'
+  | 'compare-tune'
   | 'profile-editor'
-  | 'library-export'
+  | 'save-export'
+  | 'menu-library'
   | 'map-offline';
 
 export type WalkthroughPlacement = 'right' | 'left' | 'top' | 'bottom' | 'center';
+export type WalkthroughOpenMenu = 'app' | 'compare' | 'export';
 
 export interface WalkthroughStep {
   id: WalkthroughStepId;
@@ -28,6 +29,7 @@ export interface WalkthroughStep {
   regionNotice?: string;
   downloadConsentNote?: string;
   targetSelector?: string;
+  openMenu?: WalkthroughOpenMenu;
   preferredPlacement: WalkthroughPlacement;
   fallbackPlacement?: WalkthroughPlacement;
   requiresSidebarExpanded?: boolean;
@@ -41,7 +43,7 @@ export const WALKTHROUGH_STEPS: readonly WalkthroughStep[] = [
   {
     id: 'routing',
     title: 'Plot a route on the map',
-    body: 'Click the map or search places to set start and end points. Drag the line to bend it, or right-click any road to inspect tags and place avoid areas.',
+    body: 'Click the map, search places, or use your location to set start and end points. Drag the route line to bend it, or right-click any road to inspect tags and place avoid areas.',
     regionNotice:
       'Works offline per region. Each region downloads its routing map to your browser once, so your first route there may take a moment.',
     downloadConsentNote:
@@ -64,48 +66,59 @@ export const WALKTHROUGH_STEPS: readonly WalkthroughStep[] = [
     missingTargetNote: 'Appears at the bottom once a route is plotted',
   },
   {
-    id: 'variants',
-    title: 'Discover alternative variants',
-    body: 'Click Variants in the route drawer to test dozens of profile tweaks in parallel. See which roads stay consistent and apply or compare alternative detours in one click.',
-    targetSelector: '#btn-variants',
-    preferredPlacement: 'top',
+    id: 'compare-tune',
+    title: 'Try variants and compare routes',
+    body: 'Open Compare & tune to try Find variants first for alternative detours, compare up to 3 cycling profiles, clone a route to branch off, or add a separate route.',
+    targetSelector: '#compare-menu',
+    openMenu: 'compare',
+    preferredPlacement: 'right',
     fallbackPlacement: 'center',
-    collapseSidebarOnMobile: true,
+    requiresSidebarExpanded: true,
     demonstratesRoute: true,
     spotlightPadding: 6,
-    missingTargetNote: 'Available in the route drawer once a route is plotted',
-  },
-  {
-    id: 'profiles',
-    title: 'Compare profiles and routes',
-    body: 'Pick a cycling profile or click + Profile to compare up to 3 profiles on the same waypoints. Use + Route or Clone above to plan independent routes side by side.',
-    targetSelector: '.profile-field',
-    preferredPlacement: 'right',
-    requiresSidebarExpanded: true,
-    spotlightPadding: 8,
+    missingTargetNote: 'Available under Compare & tune once a route is plotted',
   },
   {
     id: 'profile-editor',
-    title: 'Tune how roads are scored',
-    body: 'Open Edit profile to adjust sliders for traffic, road surfaces, hills, and crossings. Routes recalculate live in your browser, or switch to DSL mode for full BRouter rules.',
+    title: 'Switch or customize cycling profiles',
+    body: 'Switch built-in profiles at the top anytime. When you want deeper control after trying variants, pick Edit profile here for live sliders or BRouter DSL.',
     targetSelector: '#btn-open-profile-editor',
+    openMenu: 'compare',
     preferredPlacement: 'right',
+    fallbackPlacement: 'center',
     requiresSidebarExpanded: true,
-    spotlightPadding: 6,
+    demonstratesRoute: true,
+    spotlightPadding: 4,
+    missingTargetNote: 'Available under Compare & tune once a route is plotted',
   },
   {
-    id: 'library-export',
-    title: 'Route library, saving, and GPX',
-    body: 'Open Library to browse curated UK and Ireland routes in your map view or manage saved rides. Save locally, share a link, or import and export GPX files anytime.',
-    targetSelector: '#btn-open-route-library',
+    id: 'save-export',
+    title: 'Export GPX, save, and share',
+    body: 'Open Save & export to download a GPX file for your bike computer, save the route locally on this device, or copy a link that opens this exact route.',
+    targetSelector: '#export-menu',
+    openMenu: 'export',
     preferredPlacement: 'right',
+    fallbackPlacement: 'center',
+    requiresSidebarExpanded: true,
+    demonstratesRoute: true,
+    spotlightPadding: 6,
+    missingTargetNote: 'Available once a route is plotted',
+  },
+  {
+    id: 'menu-library',
+    title: 'Menu, route library, and GPX upload',
+    body: 'Open Menu to switch between Route planner, curated UK and Ireland rides in Route library with multi-select filters, your Saved routes, or Upload GPX to import an existing track.',
+    targetSelector: '#app-menu',
+    openMenu: 'app',
+    preferredPlacement: 'right',
+    fallbackPlacement: 'center',
     requiresSidebarExpanded: true,
     spotlightPadding: 6,
   },
   {
     id: 'map-offline',
     title: 'Map layers, 3D terrain, and offline mode',
-    body: 'Use the map controls to switch styles, view the legend, or tilt into 3D terrain. Open Settings to download UK map and routing data ahead of time for full offline use.',
+    body: 'Use the map controls to switch styles, view the legend, or tilt into 3D terrain. Open Menu → Settings & offline data to download UK map and routing data ahead of time for full offline use.',
     targetSelector: '#map .maplibregl-ctrl-top-right',
     preferredPlacement: 'left',
     collapseSidebarOnMobile: true,

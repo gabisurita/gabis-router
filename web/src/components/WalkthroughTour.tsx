@@ -36,39 +36,55 @@ function findVisibleTargetRect(
   scrollIntoView: boolean,
 ): RectBox | null {
   if (!selector || typeof document === 'undefined') return null;
-  const el = document.querySelector<HTMLElement>(selector);
-  if (!el) return null;
+  const elements = Array.from(document.querySelectorAll<HTMLElement>(selector));
+  if (elements.length === 0) return null;
 
-  const style = window.getComputedStyle(el);
-  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-    return null;
-  }
+  let minLeft = Infinity;
+  let minTop = Infinity;
+  let maxRight = -Infinity;
+  let maxBottom = -Infinity;
+  let visibleCount = 0;
 
-  if (scrollIntoView) {
-    try {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    } catch {
-      // Ignore scroll errors on detached nodes
+  for (const el of elements) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      continue;
     }
+
+    if (scrollIntoView && visibleCount === 0) {
+      try {
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch {
+        // Ignore scroll errors on detached nodes
+      }
+    }
+
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    if (
+      rect.right <= 0 ||
+      rect.bottom <= 0 ||
+      rect.left >= viewport.width ||
+      rect.top >= viewport.height
+    ) {
+      continue;
+    }
+
+    minLeft = Math.min(minLeft, rect.left);
+    minTop = Math.min(minTop, rect.top);
+    maxRight = Math.max(maxRight, rect.right);
+    maxBottom = Math.max(maxBottom, rect.bottom);
+    visibleCount += 1;
   }
 
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 2 || rect.height < 2) return null;
-  if (
-    rect.right <= 0 ||
-    rect.bottom <= 0 ||
-    rect.left >= viewport.width ||
-    rect.top >= viewport.height
-  ) {
-    return null;
-  }
+  if (visibleCount === 0) return null;
 
   return clampSpotlightRect(
     {
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
+      left: minLeft,
+      top: minTop,
+      width: maxRight - minLeft,
+      height: maxBottom - minTop,
     },
     viewport,
     padding,
@@ -147,11 +163,13 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
     [step],
   );
 
+  const isMobileViewportNow = viewport.width <= 860;
+
   // Prepare panels and sample route for the active step
   useLayoutEffect(() => {
     if (!isOpen) return;
     onPrepareStepRef.current?.(step);
-  }, [isOpen, step]);
+  }, [isOpen, step, isMobileViewportNow]);
 
   // Measure target geometry whenever the step or live route layout updates
   useLayoutEffect(() => {
@@ -212,9 +230,11 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
       const routeInfoEl = document.getElementById('route-info');
       if (routeInfoEl) ro.observe(routeInfoEl);
       if (step.targetSelector) {
-        const targetEl = document.querySelector<HTMLElement>(step.targetSelector);
-        if (targetEl && targetEl !== controlsEl && targetEl !== routeInfoEl) {
-          ro.observe(targetEl);
+        const targetEls = Array.from(document.querySelectorAll<HTMLElement>(step.targetSelector));
+        for (const targetEl of targetEls) {
+          if (targetEl !== controlsEl && targetEl !== routeInfoEl) {
+            ro.observe(targetEl);
+          }
         }
       }
     }
@@ -453,7 +473,7 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
                 Skip tour
               </button>
             ) : (
-              <span className="wt-reopen-hint">Reopen anytime via ?</span>
+              <span className="wt-reopen-hint">Reopen anytime via Menu</span>
             )}
           </div>
 

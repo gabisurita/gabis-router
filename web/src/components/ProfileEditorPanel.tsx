@@ -428,22 +428,82 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
     };
   }, [isDraggingSlider]);
 
-  // When editor mounts, bind the active slot to the edited custom profile without adding extra slots
+  const ensureSlotBoundToEditedProfile = (nextDsl: string) => {
+    const targetId = activeProfileIdRef.current;
+    const targetSlotIdx = resolveEditedSlotIdx(targetId);
+    const currentProfile = routing.slots[targetSlotIdx]?.profile;
+    if (currentProfile !== targetId) {
+      routing.updateCustomProfileDsl(targetId, nextDsl, false);
+      routing.setSlotProfile(targetSlotIdx, targetId, false);
+    }
+  };
+
+  // When editor mounts, only bind the active slot if a custom or draft profile is already active.
+  // Opening the editor on a built-in profile keeps it clean until the user actually edits something.
   useEffect(() => {
     if (didMountInitRef.current) return;
     didMountInitRef.current = true;
-
-    const targetId = activeProfileIdRef.current;
     lastSubmittedDslRef.current = dslText;
-    syncDraftState({ id: targetId, dsl: dslText });
-    routing.updateCustomProfileDsl(targetId, dslText, false);
 
-    const targetSlotIdx = resolveEditedSlotIdx(targetId);
-    const prevPrimary = routing.slots[targetSlotIdx]?.profile;
-    if (prevPrimary !== targetId) {
-      routing.setSlotProfile(targetSlotIdx, targetId);
+    if (savedCustom || activeDraft) {
+      const targetId = activeProfileIdRef.current;
+      syncDraftState({ id: targetId, dsl: dslText });
+      routing.updateCustomProfileDsl(targetId, dslText, false);
+
+      const targetSlotIdx = resolveEditedSlotIdx(targetId);
+      const prevPrimary = routing.slots[targetSlotIdx]?.profile;
+      if (prevPrimary !== targetId) {
+        routing.setSlotProfile(targetSlotIdx, targetId);
+      }
     }
   }, []);
+
+  // Keep the editor in sync if the user switches profiles from the main sidebar dropdown while open.
+  useEffect(() => {
+    const currentProfile = routing.profile;
+    if (currentProfile === activeProfileIdRef.current) return;
+
+    const matchedCustom =
+      routing.customProfiles.find((c) => c.id === currentProfile) ||
+      routing.ephemeralProfiles.find((c) => c.id === currentProfile);
+    if (matchedCustom) {
+      const normAxes = normalizeProfileAxes(matchedCustom.axes, matchedCustom.baseTemplate);
+      axesRef.current = normAxes;
+      activeProfileIdRef.current = matchedCustom.id;
+      lastSubmittedDslRef.current = matchedCustom.dsl;
+      setSelectedSource(matchedCustom.id);
+      setBaseTemplate(matchedCustom.baseTemplate);
+      setProfileName(matchedCustom.name);
+      setProfileSummary(matchedCustom.summary);
+      setMode(matchedCustom.mode);
+      setAxes(normAxes);
+      setDslText(matchedCustom.dsl);
+      setDslDirty(matchedCustom.mode === 'dsl');
+      return;
+    }
+
+    if (currentProfile in TEMPLATE_PRESETS && currentProfile !== selectedSource) {
+      const tpl = currentProfile as BaseTemplateId;
+      const preset = TEMPLATE_PRESETS[tpl];
+      const nextName = `${preset.shortLabel} Custom`;
+      const nextAxes = { ...preset.axes };
+      const nextDsl = generateBrfFromAxes(nextAxes, {
+        name: nextName,
+        summary: preset.summary,
+      });
+      axesRef.current = nextAxes;
+      activeProfileIdRef.current = DRAFT_PROFILE_ID;
+      lastSubmittedDslRef.current = nextDsl;
+      setSelectedSource(tpl);
+      setBaseTemplate(tpl);
+      setProfileName(nextName);
+      setProfileSummary(preset.summary);
+      setMode('detailed');
+      setAxes(nextAxes);
+      setDslText(nextDsl);
+      setDslDirty(false);
+    }
+  }, [routing.profile, routing.customProfiles, routing.ephemeralProfiles]);
 
   // Debounced route update whenever dslText changes. Waits until any active slider drag ends,
   // plus EDITOR_RECALC_DEBOUNCE_MS (600 ms) so multi-property tweaks batch into one search and
@@ -472,51 +532,49 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
     setDslText(nextDsl);
     setDslDirty(false);
     syncDraftState({ axes: nextAxes, dsl: nextDsl, mode: 'detailed' });
+    ensureSlotBoundToEditedProfile(nextDsl);
+  };
+
+  const resetEditorToTemplate = (tpl: BaseTemplateId) => {
+    const preset = TEMPLATE_PRESETS[tpl];
+    const nextName = `${preset.shortLabel} Custom`;
+    const nextAxes = { ...preset.axes };
+    const nextDsl = generateBrfFromAxes(nextAxes, {
+      name: nextName,
+      summary: preset.summary,
+    });
+    axesRef.current = nextAxes;
+    activeProfileIdRef.current = DRAFT_PROFILE_ID;
+    lastSubmittedDslRef.current = nextDsl;
+    setSelectedSource(tpl);
+    setBaseTemplate(tpl);
+    setProfileName(nextName);
+    setProfileSummary(preset.summary);
+    setMode('detailed');
+    setAxes(nextAxes);
+    setDslText(nextDsl);
+    setDslDirty(false);
   };
 
   const handleSelectSource = (val: string) => {
     const prevId = activeProfileIdRef.current;
     const aborted = routing.abortInFlightProfileRoute(prevId);
     const targetSlotIdx = resolveEditedSlotIdx(prevId);
-    setSelectedSource(val);
     if (val in TEMPLATE_PRESETS) {
       const tpl = val as BaseTemplateId;
-      const preset = TEMPLATE_PRESETS[tpl];
-      const nextName = `${preset.shortLabel} Custom`;
-      const nextAxes = { ...preset.axes };
-      const nextDsl = generateBrfFromAxes(nextAxes, {
-        name: nextName,
-        summary: preset.summary,
-      });
-      axesRef.current = nextAxes;
-      setBaseTemplate(tpl);
-      setProfileName(nextName);
-      setProfileSummary(preset.summary);
-      setAxes(nextAxes);
-      // Safeguard 1: if an in-flight Worker was just terminated, defer recomputation to the
-      // 600 ms debounce timer instead of allocating a new WASM heap synchronously at t = 0 ms.
-      lastSubmittedDslRef.current = aborted ? '' : nextDsl;
-      setDslText(nextDsl);
-      setDslDirty(false);
-      activeProfileIdRef.current = DRAFT_PROFILE_ID;
-      syncDraftState({
-        id: DRAFT_PROFILE_ID,
-        name: nextName,
-        summary: preset.summary,
-        baseTemplate: tpl,
-        mode: 'detailed',
-        axes: nextAxes,
-        dsl: nextDsl,
-      });
-      routing.updateCustomProfileDsl(DRAFT_PROFILE_ID, nextDsl, false);
-      routing.setSlotProfile(targetSlotIdx, DRAFT_PROFILE_ID, !aborted);
+      resetEditorToTemplate(tpl);
+      routing.setDraftProfile(null);
+      routing.setSlotProfile(targetSlotIdx, tpl, !aborted);
       return;
     }
 
-    const saved = routing.customProfiles.find((c) => c.id === val);
+    const saved =
+      routing.customProfiles.find((c) => c.id === val) ||
+      routing.ephemeralProfiles.find((c) => c.id === val);
     if (saved) {
       const normAxes = normalizeProfileAxes(saved.axes, saved.baseTemplate);
       axesRef.current = normAxes;
+      setSelectedSource(saved.id);
       setBaseTemplate(saved.baseTemplate);
       setProfileName(saved.name);
       setProfileSummary(saved.summary);
@@ -553,6 +611,7 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
     setDslText(nextDsl);
     setDslDirty(false);
     syncDraftState({ axes: nextAxes, dsl: nextDsl, mode: 'detailed' });
+    ensureSlotBoundToEditedProfile(nextDsl);
   };
 
   const handleSaveProfile = () => {
@@ -603,15 +662,17 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
     }
     routing.saveCustomProfile(record, needsImmediateRecompute);
 
-    setSaveToast(`Saved "${trimmedName}"`);
+    setSaveToast('Saved');
     setTimeout(() => setSaveToast(null), 2200);
   };
 
   const handleDeleteCurrent = () => {
     const saved = routing.customProfiles.find((c) => c.id === selectedSource);
-    if (!saved) return;
-    routing.deleteCustomProfile(saved.id);
-    handleSelectSource(baseTemplate);
+    const ephemeral = routing.ephemeralProfiles.find((c) => c.id === selectedSource);
+    const targetId = saved?.id || ephemeral?.id || DRAFT_PROFILE_ID;
+    routing.abortInFlightProfileRoute(targetId);
+    routing.deleteCustomProfile(targetId, baseTemplate);
+    resetEditorToTemplate(baseTemplate);
   };
 
   const handleExportBrf = async () => {
@@ -659,6 +720,12 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
   };
 
   const isSavedCustomSelected = routing.customProfiles.some((c) => c.id === selectedSource);
+  const isEphemeralSelected = routing.ephemeralProfiles.some((c) => c.id === selectedSource);
+  const isDraftActive =
+    !isSavedCustomSelected &&
+    !isEphemeralSelected &&
+    (routing.profile === DRAFT_PROFILE_ID || routing.draftProfile?.id === DRAFT_PROFILE_ID);
+  const canDeleteCurrent = isSavedCustomSelected || isEphemeralSelected || isDraftActive;
 
   const sliderDragHandlers = useMemo(
     () => ({
@@ -710,6 +777,15 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
                   </option>
                 ))}
               </optgroup>
+              {routing.ephemeralProfiles.length > 0 && (
+                <optgroup label="Temporary Profile">
+                  {routing.ephemeralProfiles.map((ep) => (
+                    <option key={ep.id} value={ep.id}>
+                      {ep.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {routing.customProfiles.length > 0 && (
                 <optgroup label="Saved Custom Profiles">
                   {routing.customProfiles.map((cp) => (
@@ -2239,6 +2315,7 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
               setDslText(nextText);
               setDslDirty(true);
               syncDraftState({ dsl: nextText, mode: 'dsl' });
+              ensureSlotBoundToEditedProfile(nextText);
             }}
           />
         </div>
@@ -2263,7 +2340,7 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             onClick={handleSaveProfile}
           >
             <Icon name={saveToast ? 'check' : 'save'} size={13} />
-            <span>{saveToast || 'Save Profile'}</span>
+            <span>{saveToast || 'Save'}</span>
           </button>
 
           <button
@@ -2288,17 +2365,21 @@ export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({ routing,
             <span>Import .brf</span>
           </button>
 
-          {isSavedCustomSelected && (
+          {canDeleteCurrent && (
             <button
               id="btn-pe-delete"
               type="button"
-              className="btn btn-danger btn-action-compact"
-              style={{ flex: '0 0 auto', padding: '0 9px' }}
-              title="Delete this saved custom profile"
-              aria-label="Delete saved profile"
+              className="btn btn-danger btn-action-compact pe-delete-btn"
+              title={
+                isSavedCustomSelected
+                  ? 'Delete this saved custom profile'
+                  : 'Discard this unsaved custom profile'
+              }
+              aria-label={isSavedCustomSelected ? 'Delete saved profile' : 'Discard custom profile'}
               onClick={handleDeleteCurrent}
             >
               <Icon name="trash" size={13} />
+              <span>{isSavedCustomSelected ? 'Delete' : 'Discard'}</span>
             </button>
           )}
         </div>

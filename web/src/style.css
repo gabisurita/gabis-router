@@ -246,10 +246,11 @@ select::picker-icon {
 
 #controls.editor-open,
 #controls.library-open {
-  width: clamp(740px, 54vw, 860px);
+  width: clamp(480px, 40vw, 580px);
   max-width: calc(100vw - 16px);
   height: 100vh;
   height: 100dvh;
+  flex-direction: column;
 }
 
 .controls-main-col {
@@ -266,7 +267,28 @@ select::picker-icon {
 
 #controls.editor-open .controls-main-col,
 #controls.library-open .controls-main-col {
-  width: 352px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  flex-shrink: 0;
+}
+
+#controls.editor-open .controls-main-col .route-section,
+#controls.editor-open .controls-main-col .route-section-footer,
+#controls.library-open .controls-main-col .route-section,
+#controls.library-open .controls-main-col .route-section-footer {
+  display: none;
+}
+
+#controls.editor-open .pe-panel,
+#controls.library-open .rl-panel {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  border-left: none;
 }
 
 #controls.collapsed .controls-main-col {
@@ -524,7 +546,7 @@ select::picker-icon {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
@@ -546,6 +568,46 @@ select::picker-icon {
 .collapse-btn:hover {
   background: var(--surface-2);
   color: var(--text);
+}
+
+.collapse-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.header-menu-btn {
+  width: auto;
+  height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  font-size: 0.77rem;
+  font-weight: 500;
+}
+
+.header-menu-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.header-menu-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+#controls.collapsed .header-menu-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+#controls.collapsed .header-menu-label {
+  display: none;
 }
 
 .sidebar-collapse-icon {
@@ -812,16 +874,17 @@ select::picker-icon {
     color: #fbbf24;
   }
 
-  #controls.collapsed #btn-settings {
+  #controls.collapsed #btn-menu {
     order: 4;
     margin-top: auto;
     width: 34px;
     height: 34px;
+    padding: 0;
     border-radius: 8px;
     position: relative;
   }
 
-  #controls.collapsed #btn-settings::before {
+  #controls.collapsed #btn-menu::before {
     content: "";
     position: absolute;
     top: -6px;
@@ -831,30 +894,14 @@ select::picker-icon {
     background: var(--border-2);
     pointer-events: none;
   }
-
-  #controls.collapsed #btn-help {
-    order: 5;
-    margin-top: 4px;
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-  }
-
-  #controls.collapsed #btn-about {
-    order: 6;
-    margin-top: 4px;
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-  }
 }
 
 /* Main Scrollable Controls Section */
 .route-section {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px 16px;
+  padding: 14px 16px 14px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1638,9 +1685,29 @@ select::picker-icon {
   transition: background 0.12s, color 0.12s;
 }
 
-.wp-pill-action-btn:hover {
+.wp-input-pill.is-locating {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.wp-input-pill.is-locating .wp-pill-input::placeholder {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.wp-pill-action-btn:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
+}
+
+.wp-pill-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wp-pill-action-btn.is-locating:disabled {
+  opacity: 1;
+  cursor: progress;
 }
 
 .wp-pill-clear-btn:hover {
@@ -1659,6 +1726,12 @@ select::picker-icon {
 .wp-UseLocation-item {
   justify-content: flex-start;
   gap: 8px;
+}
+
+.wp-UseLocation-item.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .wp-loc-opt-icon {
@@ -2017,6 +2090,230 @@ select::picker-icon {
   height: 36px;
   gap: 5px;
   white-space: nowrap;
+}
+
+/* Progressive Waypoint Footer & Inline Tools */
+.wp-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  min-height: 26px;
+}
+
+.wp-inline-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.wp-inline-tool-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.73rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.wp-inline-tool-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.wp-inline-tool-danger:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* Quiet Empty-State Starter Links */
+.empty-starter-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.empty-starter-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.starter-link-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  padding: 3px 4px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.starter-link-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.starter-sep {
+  color: var(--faint);
+  font-size: 0.78rem;
+  user-select: none;
+}
+
+/* Unified Footer Triggers */
+.route-primary-actions-unified {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.btn-unified-trigger {
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-unified-caret {
+  opacity: 0.72;
+  margin-left: 1px;
+  transition: transform 0.16s ease;
+}
+
+.btn-unified-trigger[aria-expanded="true"] .btn-unified-caret {
+  transform: rotate(180deg);
+}
+
+/* Shared Portal Popover Menus (Header ⋯, Compare ▾, Save & export ▾) */
+.panel-popover-menu {
+  position: fixed;
+  z-index: 1200;
+  width: 248px;
+  max-width: calc(100vw - 20px);
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow:
+    0 12px 32px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: modal-pop 0.13s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme="dark"] .panel-popover-menu {
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.56),
+    0 2px 10px rgba(0, 0, 0, 0.34);
+}
+
+.panel-menu-item {
+  appearance: none;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 7px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  transition: background 0.11s ease, color 0.11s ease;
+}
+
+.panel-menu-item-compact {
+  align-items: center;
+  padding: 7px 9px;
+}
+
+.panel-menu-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.panel-menu-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.panel-menu-item.is-active .panel-menu-icon {
+  color: var(--accent);
+}
+
+.panel-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.panel-menu-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.panel-menu-item-compact .panel-menu-icon {
+  margin-top: 0;
+}
+
+.panel-menu-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.panel-menu-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-menu-desc {
+  font-size: 0.7rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.panel-menu-badge {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.panel-menu-divider {
+  height: 1px;
+  background: var(--border-2);
+  margin: 4px 6px;
 }
 
 .btn-outline.active {
@@ -2589,7 +2886,7 @@ select::picker-icon {
   }
 
   #controls:is(.editor-open, .library-open) ~ #route-info {
-    left: calc(clamp(740px, 54vw, 860px) + 12px + env(safe-area-inset-left));
+    left: calc(clamp(480px, 40vw, 580px) + 12px + env(safe-area-inset-left));
     right: calc(58px + env(safe-area-inset-right));
   }
 
@@ -2734,7 +3031,7 @@ select::picker-icon {
   }
 }
 
-@media (min-width: 861px) and (max-width: 1460px) {
+@media (min-width: 861px) and (max-width: 1240px) {
   #controls:is(.editor-open, .library-open) ~ #route-info .ri-bar-body {
     grid-template-columns: 1fr;
     gap: 10px;
@@ -2750,20 +3047,11 @@ select::picker-icon {
 
 @media (min-width: 861px) and (max-width: 1220px) {
   #controls:is(.editor-open, .library-open) {
-    width: min(660px, 62vw);
-  }
-
-  #controls:is(.editor-open, .library-open) .controls-main-col {
-    width: 320px;
-  }
-
-  #controls:is(.editor-open, .library-open) .pe-panel,
-  #controls:is(.editor-open, .library-open) .rl-panel {
-    min-width: 300px;
+    width: min(460px, 46vw);
   }
 
   #controls:is(.editor-open, .library-open) ~ #route-info {
-    left: calc(min(660px, 62vw) + 12px + env(safe-area-inset-left));
+    left: calc(min(460px, 46vw) + 12px + env(safe-area-inset-left));
   }
 
   #controls:is(.editor-open, .library-open) ~ #route-info .ri-bar-metrics {
@@ -4147,8 +4435,27 @@ select::picker-icon {
   letter-spacing: -0.015em;
 }
 
+.pe-close-btn,
+.rl-close-btn {
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.pe-close-btn:hover,
+.rl-close-btn:hover {
+  background: color-mix(in srgb, var(--accent-soft) 160%, var(--surface-2));
+  color: var(--accent);
+}
+
 .pe-close-label {
-  display: none;
+  display: inline;
 }
 
 .pe-toolbar-row {
@@ -4799,8 +5106,14 @@ select::picker-icon {
 
 .pe-footer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+}
+
+.pe-delete-btn {
+  flex: 0 0 auto;
+  padding: 0 11px;
 }
 
 /* Route Library Panel */
@@ -4863,7 +5176,7 @@ select::picker-icon {
 }
 
 .rl-close-label {
-  display: none;
+  display: inline;
 }
 
 .rl-search-row {
@@ -5077,7 +5390,8 @@ select::picker-icon {
   background: #7c3aed;
 }
 
-.rl-surf-dot.surf-gravel {
+.rl-surf-dot.surf-gravel,
+.rl-surf-dot.surf-gravel-mixed {
   background: #d97706;
 }
 
@@ -5093,7 +5407,8 @@ select::picker-icon {
   background: #c084fc;
 }
 
-:root[data-theme="dark"] .rl-surf-dot.surf-gravel {
+:root[data-theme="dark"] .rl-surf-dot.surf-gravel,
+:root[data-theme="dark"] .rl-surf-dot.surf-gravel-mixed {
   background: #fbbf24;
 }
 
@@ -5800,6 +6115,10 @@ button.rl-stop-pill.is-clickable:hover {
 
   #controls:not(.collapsed) .route-section-footer {
     padding: 10px 14px 12px;
+  }
+
+  .is-empty-mobile-hidden {
+    display: none !important;
   }
 
   #map .maplibregl-ctrl-top-right {
@@ -8215,33 +8534,46 @@ button.rl-stop-pill.is-clickable:hover {
 
 @media (max-width: 860px) {
   .wt-card-top {
-    padding: 10px 12px 9px;
+    padding: 8px 12px 7px;
   }
 
   .wt-step-content {
-    padding: 10px 12px;
-    gap: 9px;
+    padding: 8px 12px;
+    gap: 7px;
   }
 
   .wt-demo-stage {
-    max-height: 158px;
+    height: 102px;
+    max-height: 102px;
+    aspect-ratio: auto;
+  }
+
+  .wt-demo-svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .wt-demo-map3d-wrap {
+    padding: 6px 10px;
+    gap: 8px;
   }
 
   .wt-copy h3 {
-    font-size: 0.92rem;
+    font-size: 0.9rem;
   }
 
   .wt-copy p {
-    font-size: 0.79rem;
+    font-size: 0.77rem;
+    line-height: 1.4;
   }
 
   .wt-region-notice {
-    padding: 7px 9px;
-    font-size: 0.73rem;
+    padding: 6px 9px;
+    font-size: 0.72rem;
   }
 
   .wt-footer {
-    padding: 9px 12px 10px;
+    padding: 8px 12px 9px;
   }
 }
 

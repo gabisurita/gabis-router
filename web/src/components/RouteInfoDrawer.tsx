@@ -377,51 +377,6 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
                   </button>
                 )}
 
-                {routeData && robustness && (
-                  <button
-                    id={slotIdx === 0 ? 'btn-variants' : `btn-variants-${slotIdx}`}
-                    type="button"
-                    className={`ri-robustness-btn ${
-                      slotIdx === activeSlotIdx && robustness.isOpen ? 'active' : ''
-                    }`}
-                    title="Explore alternative segments and full routes"
-                    aria-expanded={slotIdx === activeSlotIdx && robustness.isOpen}
-                    onClick={() => {
-                      if (slotIdx !== activeSlotIdx) {
-                        onSelectActiveSlot?.(slotIdx);
-                        robustness.openAndRun();
-                      } else {
-                        robustness.toggleOpen();
-                      }
-                    }}
-                  >
-                    {slotIdx === activeSlotIdx && robustness.phase === 'running' ? (
-                      <>
-                        <span className="status-spinner status-spinner-sm" aria-hidden="true" />
-                        <span>
-                          {robustness.completed}/{robustness.total}
-                        </span>
-                      </>
-                    ) : slotIdx === activeSlotIdx && robustness.visibleAnalysis ? (
-                      <>
-                        <Icon name="compare" size={12} />
-                        <span>
-                          Variants (
-                          {robustness.viewMode === 'segments'
-                            ? robustness.visibleAnalysis.branches.length
-                            : robustness.visibleAnalysis.corridors.length}
-                          )
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Icon name="compare" size={12} />
-                        <span>Variants</span>
-                      </>
-                    )}
-                  </button>
-                )}
-
                 <button
                   id={slotIdx === 0 ? 'btn-toggle-ri-collapse' : `btn-toggle-ri-collapse-${slotIdx}`}
                   type="button"

@@ -89,8 +89,8 @@ test('filterAndSortLibraryRoutes filters by viewport, surface, distance, shape, 
   const baseFilter: LibraryFilterState = {
     query: '',
     inMapView: true,
-    surface: 'all',
-    distance: 'all',
+    surfaces: [],
+    distances: [],
     shape: 'all',
     source: 'all',
     sort: 'nearby',
@@ -123,17 +123,83 @@ test('filterAndSortLibraryRoutes filters by viewport, surface, distance, shape, 
     [1],
   );
 
-  // Gravel + p2p filter
+  // Gravel & mixed joins gravel and mixed surfaces
   const gravelP2p = filterAndSortLibraryRoutes(
     routes,
     sources,
-    { ...baseFilter, inMapView: false, surface: 'gravel', shape: 'p2p' },
+    { ...baseFilter, inMapView: false, surfaces: ['gravel-mixed'], shape: 'p2p' },
     null,
     { lat: 56.0, lon: -4.0 },
   );
   assert.deepEqual(
     gravelP2p.map((r) => r.id),
     [2],
+  );
+
+  // Multiple surface categories and mixed-surface matching
+  const routesWithMixed: LibraryRoute[] = [
+    ...routes,
+    {
+      id: 3,
+      src: 'lost-lanes',
+      name: 'Chilterns Mixed Lanes',
+      km: 42,
+      asc: 610,
+      loop: true,
+      surf: 'mixed',
+      reg: 'South East',
+      bbox: [-0.9, 51.5, -0.6, 51.7],
+      start: [-0.75, 51.6],
+    },
+    {
+      id: 4,
+      src: 'lost-lanes',
+      name: 'Canal Towpath',
+      km: 24,
+      asc: 60,
+      loop: false,
+      surf: 'traffic-free',
+      reg: 'London',
+      bbox: [-0.3, 51.4, -0.1, 51.55],
+      start: [-0.2, 51.5],
+    },
+  ];
+
+  const gravelAndMixed = filterAndSortLibraryRoutes(
+    routesWithMixed,
+    sources,
+    { ...baseFilter, inMapView: false, surfaces: ['gravel-mixed'] },
+    null,
+    { lat: 51.5, lon: -0.5 },
+  );
+  assert.deepEqual(
+    gravelAndMixed.map((r) => r.id).sort((a, b) => a - b),
+    [2, 3],
+  );
+
+  const roadOrTrafficFree = filterAndSortLibraryRoutes(
+    routesWithMixed,
+    sources,
+    { ...baseFilter, inMapView: false, surfaces: ['road', 'traffic-free'] },
+    null,
+    { lat: 51.5, lon: -0.5 },
+  );
+  assert.deepEqual(
+    roadOrTrafficFree.map((r) => r.id).sort((a, b) => a - b),
+    [1, 4],
+  );
+
+  // Multiple distance buckets (< 50 km or 50-100 km)
+  const shortOrMedium = filterAndSortLibraryRoutes(
+    routesWithMixed,
+    sources,
+    { ...baseFilter, inMapView: false, distances: ['short', 'medium'] },
+    null,
+    { lat: 51.5, lon: -0.5 },
+  );
+  assert.deepEqual(
+    shortOrMedium.map((r) => r.id).sort((a, b) => a - b),
+    [1, 3, 4],
   );
 });
 
@@ -171,8 +237,8 @@ test('filterAndSortLibraryRoutes ranks viewport-scale routes ahead of massive na
   const filter: LibraryFilterState = {
     query: '',
     inMapView: true,
-    surface: 'all',
-    distance: 'all',
+    surfaces: [],
+    distances: [],
     shape: 'all',
     source: 'all',
     sort: 'nearby',

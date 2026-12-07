@@ -32,7 +32,10 @@ export type IconName =
   | 'panel-left-close'
   | 'panel-left-open'
   | 'book'
-  | 'external';
+  | 'external'
+  | 'more'
+  | 'menu'
+  | 'plus';
 
 interface IconProps {
   id?: string;
@@ -312,6 +315,37 @@ export const Icon: React.FC<IconProps> = ({ id, name, size = 15, className }) =>
           <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
           <polyline points="15 3 21 3 21 9" />
           <line x1="10" y1="14" x2="21" y2="3" />
+        </svg>
+      );
+    case 'more':
+      return (
+        <svg
+          id={id}
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          className={className}
+          aria-hidden="true"
+        >
+          <circle cx="5" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="19" cy="12" r="2" />
+        </svg>
+      );
+    case 'menu':
+      return (
+        <svg {...common}>
+          <line x1="4" y1="6.5" x2="20" y2="6.5" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="17.5" x2="20" y2="17.5" />
+        </svg>
+      );
+    case 'plus':
+      return (
+        <svg {...common} strokeWidth={2.2}>
+          <line x1="12" y1="5" x2="12" y2="19" />
+          <line x1="5" y1="12" x2="19" y2="12" />
         </svg>
       );
     default:

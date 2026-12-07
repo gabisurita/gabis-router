@@ -82,7 +82,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
             <p>
               The router runs entirely in your browser using WebAssembly with no accounts, no tracking, and no server
               queries. Download the routing data and map files once, and the whole thing works in airplane mode or out in
-              the hills with zero phone reception.
+              the hills without mobile data.
             </p>
             <p style={{ marginTop: '6px', fontWeight: 500 }}>Gabi&apos;s Router is open source and free forever.</p>
           </div>

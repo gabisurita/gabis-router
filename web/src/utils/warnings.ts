@@ -3,7 +3,8 @@ import { buildProfile, haversine, nearestIndex, type Profile } from './geo.ts';
 
 export type RouteWarningKind =
   | 'dismount'
-  | 'dangerous_road'
+  | 'high_speed_road'
+  | 'heavy_traffic'
   | 'dangerous_junction'
   | 'road_tunnel'
   | 'rollback'
@@ -31,12 +32,19 @@ export const WARNING_META: Record<RouteWarningKind, RouteWarningMeta> = {
     badgeBg: PROHIBITION_BG_RED,
     description: 'Footways, pedestrian zones, wrong-way one-way streets, or ways where cycling is not permitted.',
   },
-  dangerous_road: {
-    label: 'Dangerous / High-Speed Road',
+  high_speed_road: {
+    label: 'High-Speed Road',
     shortLabel: 'High-Speed Road',
     color: WARNING_COLOR_YELLOW,
     badgeBg: WARNING_BG_YELLOW,
-    description: 'Motorways, non-urban trunk A-roads, or high-speed roads with heavy traffic and no cycleway.',
+    description: 'Motorways, fast or non-urban trunk A-roads, or 50+ mph busy roads without a cycleway.',
+  },
+  heavy_traffic: {
+    label: 'Heavy Traffic Road',
+    shortLabel: 'Heavy Traffic',
+    color: WARNING_COLOR_YELLOW,
+    badgeBg: WARNING_BG_YELLOW,
+    description: 'High-traffic arterial roads without a cycleway or bus lane.',
   },
   dangerous_junction: {
     label: 'Dangerous / Busy Road Crossing',
@@ -77,7 +85,8 @@ export const WARNING_META: Record<RouteWarningKind, RouteWarningMeta> = {
 
 export const WARNING_KIND_ORDER: RouteWarningKind[] = [
   'rollback',
-  'dangerous_road',
+  'high_speed_road',
+  'heavy_traffic',
   'dangerous_junction',
   'road_tunnel',
   'dismount',
@@ -615,7 +624,7 @@ export function extractRouteWarnings(
 
     if (hw === 'motorway' || hw === 'motorway_link' || way.get('motorroad') === 'yes') {
       rawWarnings.push({
-        kind: 'dangerous_road',
+        kind: 'high_speed_road',
         detail: 'Motorway / motorroad (cycling prohibited)',
         from: fromM,
         to: toM,
@@ -626,15 +635,24 @@ export function extractRouteWarnings(
 
     const maxspeedKmh = parseMaxspeedKmh(way);
     const trafficClass = Number(way.get('estimated_traffic_class') || 0);
+    const mph = maxspeedKmh > 0 ? Math.round((maxspeedKmh * 0.621371) / 5) * 5 : 0;
 
     if ((hw === 'trunk' || hw === 'trunk_link') && !hasSeparatedCycleTrack(way)) {
-      const isLitUrban =
-        way.get('lit') === 'yes' && maxspeedKmh > 0 && maxspeedKmh <= 50;
-      if (!isLitUrban) {
-        const mph = maxspeedKmh > 0 ? Math.round((maxspeedKmh * 0.621371) / 5) * 5 : 0;
+      const isLowSpeedTrunk = maxspeedKmh > 0 && maxspeedKmh <= 50;
+      if (!isLowSpeedTrunk) {
         rawWarnings.push({
-          kind: 'dangerous_road',
+          kind: 'high_speed_road',
           detail: mph >= 40 ? `High-speed trunk A-road (${mph} mph)` : 'Non-urban trunk A-road',
+          from: fromM,
+          to: toM,
+          isProhibition: false,
+        });
+        continue;
+      }
+      if (trafficClass >= 6 && !hasCycleOrBusInfra(way)) {
+        rawWarnings.push({
+          kind: 'heavy_traffic',
+          detail: `Heavy traffic road (${mph} mph, no cycleway)`,
           from: fromM,
           to: toM,
           isProhibition: false,
@@ -645,21 +663,31 @@ export function extractRouteWarnings(
 
     if (
       (hw === 'primary' || hw === 'primary_link' || hw === 'secondary' || hw === 'secondary_link') &&
-      !hasCycleOrBusInfra(way) &&
-      ((maxspeedKmh >= 80 && trafficClass >= 5) || trafficClass >= 6)
+      !hasCycleOrBusInfra(way)
     ) {
-      const mph = maxspeedKmh > 0 ? Math.round((maxspeedKmh * 0.621371) / 5) * 5 : 0;
-      rawWarnings.push({
-        kind: 'dangerous_road',
-        detail:
-          mph >= 50
-            ? `Fast busy road (${mph} mph, no cycleway)`
-            : 'Heavy traffic road without cycleway',
-        from: fromM,
-        to: toM,
-        isProhibition: false,
-      });
-      continue;
+      if (maxspeedKmh >= 80 && trafficClass >= 5) {
+        rawWarnings.push({
+          kind: 'high_speed_road',
+          detail: `Fast busy road (${mph} mph, no cycleway)`,
+          from: fromM,
+          to: toM,
+          isProhibition: false,
+        });
+        continue;
+      }
+      if (trafficClass >= 6) {
+        rawWarnings.push({
+          kind: 'heavy_traffic',
+          detail:
+            mph > 0
+              ? `Heavy traffic road (${mph} mph, no cycleway)`
+              : 'Heavy traffic road without cycleway',
+          from: fromM,
+          to: toM,
+          isProhibition: false,
+        });
+        continue;
+      }
     }
 
     // D. Dismount / Cycling Not Allowed
@@ -745,8 +773,9 @@ export function extractRouteWarnings(
     if (w.kind === 'dismount' && len < 20) {
       continue;
     }
-    // Skip short (< 100 m) busy/trunk road segments (junctions, roundabouts, crossings) unless it is a motorway prohibition
-    if (w.kind === 'dangerous_road' && !w.isProhibition && len < 100) {
+    const isRoadCorridor = w.kind === 'high_speed_road' || w.kind === 'heavy_traffic';
+    // Skip short (< 100 m) busy/high-speed road segments (junctions, roundabouts, crossings) unless it is a motorway prohibition
+    if (isRoadCorridor && !w.isProhibition && len < 100) {
       continue;
     }
     // Skip short (< 50 m) bridge underpasses on motor roads unless cycling is discouraged
@@ -754,17 +783,17 @@ export function extractRouteWarnings(
       continue;
     }
 
-    // 1c. Merge consecutive dangerous_road warnings of the same type across gaps up to 500 m
+    // 1c. Merge consecutive high_speed_road / heavy_traffic warnings across gaps up to 500 m
     // (e.g., short bus lanes or junctions interrupting the same busy arterial road).
     let mergedIntoExisting = false;
-    if (w.kind === 'dangerous_road' && !w.isProhibition) {
+    if (isRoadCorridor && !w.isProhibition) {
       for (let k = surviving.length - 1; k >= 0; k--) {
         const prev = surviving[k];
         if (w.from - prev.to > 500) break;
         if (
-          prev.kind === 'dangerous_road' &&
+          prev.kind === w.kind &&
           !prev.isProhibition &&
-          prev.detail === w.detail
+          (w.kind === 'heavy_traffic' || prev.detail === w.detail)
         ) {
           prev.to = Math.max(prev.to, w.to);
           prev.flaggedLen += len;
@@ -815,8 +844,10 @@ export function warningKindSvg(kind: RouteWarningKind, size = 12): string {
   switch (kind) {
     case 'rollback':
       return `<svg ${attrs}><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`;
-    case 'dangerous_road':
+    case 'high_speed_road':
       return `<svg ${attrs}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+    case 'heavy_traffic':
+      return `<svg ${attrs}><path d="M5 16h14v-4l-2-5H7l-2 5v4z"/><line x1="6" y1="12" x2="18" y2="12"/><path d="M6 16v2"/><path d="M18 16v2"/></svg>`;
     case 'dangerous_junction':
       return `<svg ${attrs}><path d="M12 3v18"/><path d="M3 12h18"/><path d="M8 7l4-4 4 4"/><path d="M17 8l4 4-4 4"/></svg>`;
     case 'road_tunnel':

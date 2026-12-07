@@ -2314,13 +2314,18 @@ export function useRouting(isOfflineMode: boolean) {
   );
 
   const deleteCustomProfile = useCallback(
-    (profileId: string) => {
-      setCustomProfiles((prev) => {
-        const next = prev.filter((c) => c.id !== profileId);
-        customProfilesRef.current = next;
-        saveCustomProfilesToStorage(next);
-        return next;
-      });
+    (profileId: string, fallbackProfile?: ProfileName) => {
+      if (customProfilesRef.current.some((c) => c.id === profileId)) {
+        const nextCustom = customProfilesRef.current.filter((c) => c.id !== profileId);
+        customProfilesRef.current = nextCustom;
+        saveCustomProfilesToStorage(nextCustom);
+        setCustomProfiles(nextCustom);
+      }
+      if (ephemeralProfilesRef.current.some((e) => e.id === profileId)) {
+        const nextEphemeral = ephemeralProfilesRef.current.filter((e) => e.id !== profileId);
+        ephemeralProfilesRef.current = nextEphemeral;
+        setEphemeralProfiles(nextEphemeral);
+      }
       if (draftProfileRef.current?.id === profileId) {
         draftProfileRef.current = null;
         setDraftProfileState(null);
@@ -2331,7 +2336,10 @@ export function useRouting(isOfflineMode: boolean) {
       } satisfies WorkerMessage);
       const currentSlots = slotsRef.current;
       if (currentSlots.some((s) => s.profile === profileId)) {
-        const fallback = PROFILE_ORDER[0];
+        const fallback =
+          fallbackProfile && fallbackProfile in PROFILE_INFO
+            ? fallbackProfile
+            : PROFILE_ORDER[0];
         const nextSlots = currentSlots.map((s) =>
           s.profile === profileId
             ? {
