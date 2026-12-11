@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/route-tools",
+    "crates/rsrouter-server",
     "crates/rsrouter-wasm",
 ]
 exclude = [

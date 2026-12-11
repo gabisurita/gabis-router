@@ -1,0 +1,15 @@
+.git
+.github
+target
+data
+fixtures
+web
+tools
+deploy
+subrepos/pronto
+subrepos/brouter-rs/target
+subrepos/brouter-rs/data
+subrepos/brouter-rs/fixtures
+subrepos/brouter-rs/profiles
+*.html
+*.png
