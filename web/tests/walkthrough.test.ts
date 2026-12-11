@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  INTRO_DATA_MODES,
   WALKTHROUGH_DEMO_WAYPOINTS,
   WALKTHROUGH_DESKTOP_CARD_WIDTH,
   WALKTHROUGH_STEPS,
@@ -39,8 +40,15 @@ test('WALKTHROUGH_STEPS has 7 distinct, well-formed steps in beginner-to-advance
       'map-offline',
     ],
   );
-  assert.match(WALKTHROUGH_STEPS[0].regionNotice || '', /offline per region/i);
-  assert.match(WALKTHROUGH_STEPS[0].downloadConsentNote || '', /by continuing, you agree/i);
+  assert.equal(WALKTHROUGH_STEPS[0].asksRoutingMode, true);
+  assert.deepEqual(
+    INTRO_DATA_MODES.map((m) => m.id),
+    ['online', 'offline-on-demand', 'fully-offline'],
+  );
+  assert.equal(
+    INTRO_DATA_MODES.find((m) => m.id === 'offline-on-demand')?.recommended,
+    true,
+  );
   assert.equal(WALKTHROUGH_STEPS[1].demonstratesRoute, true);
   assert.equal(WALKTHROUGH_STEPS[2].demonstratesRoute, true);
   assert.equal(WALKTHROUGH_STEPS[2].openMenu, 'compare');

@@ -293,7 +293,8 @@ export function useOffline(
     loadedPMTiles.set(segmentId, p);
   };
 
-  const downloadBundle = useCallback(async (forceRouting = false) => {
+  const downloadBundle = useCallback(
+    async (forceRouting = false, enableOfflineOnComplete = false) => {
     setDownloadProgress({ active: true, message: 'Downloading map fonts...', percent: 2 });
     try {
       if (navigator.storage && navigator.storage.persist) {
@@ -367,18 +368,22 @@ export function useOffline(
       }
 
       setDownloadProgress({ active: false, percent: 100, message: '' });
-      await refreshStatus();
-      onStatusChange(
-        forceRouting
-          ? 'Offline data updated successfully.'
-          : 'Offline data downloaded. You can now enable Offline Mode.'
-      );
+      const finalStatus = await refreshStatus();
+      if (enableOfflineOnComplete && finalStatus.ready) {
+        setOfflineMode(true);
+      } else {
+        onStatusChange(
+          forceRouting
+            ? 'Offline data updated successfully.'
+            : 'Offline data downloaded. You can now enable Offline Mode.'
+        );
+      }
     } catch (err: any) {
       setDownloadProgress({ active: false, percent: 0, message: '' });
       await refreshStatus();
       onStatusChange(`Download failed: ${err.message || String(err)}. Press Download to resume.`);
     }
-  }, [refreshStatus, onStatusChange]);
+  }, [refreshStatus, onStatusChange, setOfflineMode]);
 
   const updateBundle = useCallback(async () => {
     try {
@@ -412,7 +417,8 @@ export function useOffline(
     snapshotDate,
     downloadProgress,
     refreshStatus,
-    downloadBundle: () => downloadBundle(false),
+    downloadBundle: (opts?: { enableOfflineOnComplete?: boolean }) =>
+      downloadBundle(false, Boolean(opts?.enableOfflineOnComplete)),
     updateBundle,
     deleteBundle,
   };

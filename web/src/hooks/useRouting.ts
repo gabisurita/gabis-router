@@ -29,6 +29,16 @@ import {
   type CustomProfileRecord,
 } from '../utils/profile-editor.ts';
 import type { SavedRouteRecord } from '../utils/saved-routes.ts';
+import {
+  resolveEffectiveRoutingEngine,
+  type RoutingEngine,
+} from '../routing-engine.ts';
+import {
+  apiInspectPoint,
+  apiMatchGpx,
+  apiRoute,
+  apiValidateProfile,
+} from '../api-client.ts';
 
 const STORAGE_KEY = 'rsrouter_route';
 const MAX_UNDO = 50;
@@ -382,7 +392,8 @@ function mergeSavedWaypointNames(waypoints: LatLon[], savedPool: LatLon[]): LatL
   });
 }
 
-export function useRouting(isOfflineMode: boolean) {
+export function useRouting(isOfflineMode: boolean, routingEngine: RoutingEngine = 'browser') {
+  const effectiveEngine = resolveEffectiveRoutingEngine(routingEngine, isOfflineMode);
   const [customProfiles, setCustomProfiles] = useState<CustomProfileRecord[]>(() =>
     loadSavedCustomProfiles(),
   );
@@ -421,6 +432,19 @@ export function useRouting(isOfflineMode: boolean) {
   const workerPhaseRef = useRef<WorkerPhase>('idle');
   const isOfflineModeRef = useRef<boolean>(isOfflineMode);
   isOfflineModeRef.current = isOfflineMode;
+  const effectiveEngineRef = useRef<RoutingEngine>(effectiveEngine);
+  effectiveEngineRef.current = effectiveEngine;
+  const prevEngineRef = useRef<RoutingEngine>(effectiveEngine);
+  const slotAbortControllersRef = useRef<Map<number, AbortController>>(new Map());
+  const importAbortRef = useRef<AbortController | null>(null);
+  const inspectAbortRef = useRef<AbortController | null>(null);
+  const validateAbortRef = useRef<AbortController | null>(null);
+  const branchMatchAbortRef = useRef<AbortController | null>(null);
+  const customDslCacheRef = useRef<Map<string, string>>(new Map());
+  const handleEngineMessageRef = useRef<(msg: WorkerMessage) => void>(() => {});
+  const spawnRoutingWorkerRef = useRef<() => Worker>(() => {
+    throw new Error('spawnRoutingWorker not initialized');
+  });
   const activeSlotRouteIdRef = useRef<Array<string | null>>([null]);
   const activeImportRef = useRef<{
     id: string;
@@ -594,14 +618,97 @@ export function useRouting(isOfflineMode: boolean) {
     [],
   );
 
+  const resolveCustomProfileDsl = useCallback((profileName: ProfileName): string | undefined => {
+    if (!profileName.startsWith('custom:')) return undefined;
+    const cached = customDslCacheRef.current.get(profileName);
+    if (cached !== undefined) return cached;
+    if (draftProfileRef.current?.id === profileName) return draftProfileRef.current.dsl;
+    const ep = ephemeralProfilesRef.current.find((p) => p.id === profileName);
+    if (ep) return ep.dsl;
+    const cp = customProfilesRef.current.find((p) => p.id === profileName);
+    return cp?.dsl;
+  }, []);
+
+  const abortAllServerRequests = useCallback(() => {
+    for (const ctrl of slotAbortControllersRef.current.values()) {
+      ctrl.abort();
+    }
+    slotAbortControllersRef.current.clear();
+    importAbortRef.current?.abort();
+    importAbortRef.current = null;
+    inspectAbortRef.current?.abort();
+    inspectAbortRef.current = null;
+    validateAbortRef.current?.abort();
+    validateAbortRef.current = null;
+    branchMatchAbortRef.current?.abort();
+    branchMatchAbortRef.current = null;
+  }, []);
+
   const postSlotRouteRequest = useCallback(
     (slotIdx: number, wps: LatLon[], prof: ProfileName, avoids: AvoidArea[], altIdx = 0) => {
-      if (!workerRef.current || wps.length < 2) return;
+      if (wps.length < 2) return;
       const id = String(++routeCounterRef.current);
       activeSlotRouteIdRef.current[slotIdx] = id;
       requestedSlotAltRef.current[slotIdx] = altIdx;
 
-      workerRef.current.postMessage({
+      if (effectiveEngineRef.current === 'server') {
+        slotAbortControllersRef.current.get(slotIdx)?.abort();
+        const controller = new AbortController();
+        slotAbortControllersRef.current.set(slotIdx, controller);
+
+        const profileDsl = resolveCustomProfileDsl(prof);
+        if (prof.startsWith('custom:') && !profileDsl) {
+          slotAbortControllersRef.current.delete(slotIdx);
+          handleEngineMessageRef.current({
+            type: 'ROUTE_ERROR',
+            id,
+            slotIdx,
+            error: `Custom profile "${prof}" is not loaded`,
+          });
+          return;
+        }
+
+        void apiRoute(
+          {
+            waypoints: wps,
+            profile: prof,
+            profileDsl,
+            alternativeIdx: altIdx,
+            nogos: avoids.length > 0 ? avoids : undefined,
+          },
+          { signal: controller.signal },
+        )
+          .then((payload) => {
+            if (slotAbortControllersRef.current.get(slotIdx) === controller) {
+              slotAbortControllersRef.current.delete(slotIdx);
+            }
+            if (controller.signal.aborted) return;
+            handleEngineMessageRef.current({
+              type: 'ROUTE_SUCCESS',
+              id,
+              slotIdx,
+              payload,
+            });
+          })
+          .catch((err: unknown) => {
+            if (slotAbortControllersRef.current.get(slotIdx) === controller) {
+              slotAbortControllersRef.current.delete(slotIdx);
+            }
+            if (controller.signal.aborted) return;
+            handleEngineMessageRef.current({
+              type: 'ROUTE_ERROR',
+              id,
+              slotIdx,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+        return;
+      }
+
+      if (!workerRef.current) {
+        spawnRoutingWorkerRef.current();
+      }
+      workerRef.current?.postMessage({
         type: 'ROUTE_REQUEST',
         id,
         slotIdx,
@@ -613,7 +720,7 @@ export function useRouting(isOfflineMode: boolean) {
         },
       } satisfies WorkerMessage);
     },
-    [],
+    [resolveCustomProfileDsl],
   );
 
   const requestSlotsRoutes = useCallback(
@@ -621,12 +728,16 @@ export function useRouting(isOfflineMode: boolean) {
       const indices =
         slotIndicesToRoute ?? currentSlots.map((_, idx) => idx);
       const indexSet = new Set(indices);
+      const isServer = effectiveEngineRef.current === 'server';
+      const engineReady = isServer || Boolean(workerRef.current);
 
       let anyToCompute = false;
       const updated = currentSlots.map((s, idx) => {
         if (!indexSet.has(idx)) return s;
         if (s.waypoints.length < 2) {
           activeSlotRouteIdRef.current[idx] = null;
+          slotAbortControllersRef.current.get(idx)?.abort();
+          slotAbortControllersRef.current.delete(idx);
           requestedSlotAltRef.current[idx] = 0;
           shownSlotAltRef.current[idx] = 0;
           return {
@@ -645,7 +756,7 @@ export function useRouting(isOfflineMode: boolean) {
         return {
           ...s,
           alternativeIdx: alt,
-          isRouting: Boolean(workerRef.current),
+          isRouting: engineReady,
         };
       });
 
@@ -666,8 +777,8 @@ export function useRouting(isOfflineMode: boolean) {
         return;
       }
 
-      if (!workerRef.current) return;
-      setStatus('Calculating route...');
+      if (!engineReady) return;
+      setStatus(isServer ? 'Calculating route online...' : 'Calculating route...');
       setIsError(false);
 
       updated.forEach((slot, idx) => {
@@ -679,15 +790,8 @@ export function useRouting(isOfflineMode: boolean) {
     [postSlotRouteRequest],
   );
 
-  const spawnRoutingWorker = useCallback((): Worker => {
-    const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
-    workerRef.current = worker;
-    workerPhaseRef.current = 'idle';
-    initCompletedRef.current = false;
-
-    worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
-      if (workerRef.current !== worker) return;
-      const msg = e.data;
+  const handleEngineMessage = useCallback(
+    (msg: WorkerMessage) => {
       switch (msg.type) {
         case 'WORKER_PHASE': {
           workerPhaseRef.current = msg.phase;
@@ -917,6 +1021,20 @@ export function useRouting(isOfflineMode: boolean) {
           break;
         }
       }
+    },
+    [postSlotRouteRequest, saveToUrlAndStorage, setRouteSavedId, updateUndoRedo],
+  );
+  handleEngineMessageRef.current = handleEngineMessage;
+
+  const spawnRoutingWorker = useCallback((): Worker => {
+    const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
+    workerRef.current = worker;
+    workerPhaseRef.current = 'idle';
+    initCompletedRef.current = false;
+
+    worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
+      if (workerRef.current !== worker) return;
+      handleEngineMessageRef.current(e.data);
     };
 
     worker.postMessage({
@@ -960,7 +1078,8 @@ export function useRouting(isOfflineMode: boolean) {
     }
 
     return worker;
-  }, [postSlotRouteRequest, saveToUrlAndStorage, setRouteSavedId, updateUndoRedo]);
+  }, []);
+  spawnRoutingWorkerRef.current = spawnRoutingWorker;
 
   /**
    * Aborts an in-flight route search for `profileId` by terminating the blocked Web Worker and
@@ -985,6 +1104,29 @@ export function useRouting(isOfflineMode: boolean) {
    */
   const abortInFlightProfileRoute = useCallback(
     (profileId: ProfileName): boolean => {
+      if (effectiveEngineRef.current === 'server') {
+        let abortedAny = false;
+        slotsRef.current.forEach((s, idx) => {
+          if (s.profile === profileId && activeSlotRouteIdRef.current[idx] !== null) {
+            activeSlotRouteIdRef.current[idx] = null;
+            slotAbortControllersRef.current.get(idx)?.abort();
+            slotAbortControllersRef.current.delete(idx);
+            abortedAny = true;
+          }
+        });
+        if (!abortedAny) return false;
+        const nextSlots = slotsRef.current.map((s) =>
+          s.profile === profileId && s.isRouting ? { ...s, isRouting: false } : s,
+        );
+        slotsRef.current = nextSlots;
+        setSlotsState(nextSlots);
+        if (!nextSlots.some((s) => s.isRouting)) {
+          setIsError(false);
+          setStatus('');
+        }
+        return true;
+      }
+
       const oldWorker = workerRef.current;
       if (!oldWorker) return false;
 
@@ -1062,7 +1204,11 @@ export function useRouting(isOfflineMode: boolean) {
 
   // Worker initialization and initial route load
   useEffect(() => {
-    spawnRoutingWorker();
+    if (effectiveEngineRef.current === 'browser') {
+      spawnRoutingWorker();
+    } else {
+      initCompletedRef.current = true;
+    }
 
     // Initial load from Hash or LocalStorage
     const fromLink = /(?:^#|&)(?:r|r2|r3|nogos|nogos2|nogos3|p|p2|p3)=/.test(location.hash);
@@ -1183,6 +1329,7 @@ export function useRouting(isOfflineMode: boolean) {
 
     return () => {
       window.removeEventListener('hashchange', onHashChange);
+      abortAllServerRequests();
       if (workerRef.current) {
         workerRef.current.onmessage = null;
         workerRef.current.onerror = null;
@@ -1191,6 +1338,36 @@ export function useRouting(isOfflineMode: boolean) {
       }
     };
   }, []);
+
+  // Switch between local WASM worker and online server mode cleanly at runtime
+  useEffect(() => {
+    if (prevEngineRef.current === effectiveEngine) return;
+    prevEngineRef.current = effectiveEngine;
+
+    if (effectiveEngine === 'server') {
+      if (workerRef.current) {
+        workerRef.current.onmessage = null;
+        workerRef.current.onerror = null;
+        workerRef.current.terminate();
+        workerRef.current = null;
+        workerPhaseRef.current = 'idle';
+      }
+      for (const resolve of pendingInspectCallbacksRef.current.values()) {
+        resolve(null);
+      }
+      pendingInspectCallbacksRef.current.clear();
+      for (const resolve of pendingMatchCallbacksRef.current.values()) {
+        resolve({ waypoints: null });
+      }
+      pendingMatchCallbacksRef.current.clear();
+      initCompletedRef.current = true;
+    } else {
+      abortAllServerRequests();
+      if (!workerRef.current) {
+        spawnRoutingWorker();
+      }
+    }
+  }, [effectiveEngine, abortAllServerRequests, spawnRoutingWorker]);
 
   // Sync offline mode with worker
   useEffect(() => {
@@ -1945,6 +2122,14 @@ export function useRouting(isOfflineMode: boolean) {
 
   const inspectPoint = useCallback(
     (lon: number, lat: number, maxDistanceM = 45): Promise<PointWayInfo | null> => {
+      if (effectiveEngineRef.current === 'server') {
+        inspectAbortRef.current?.abort();
+        const controller = new AbortController();
+        inspectAbortRef.current = controller;
+        return apiInspectPoint(lon, lat, maxDistanceM, { signal: controller.signal })
+          .then((info) => (controller.signal.aborted ? null : info))
+          .catch(() => null);
+      }
       if (!workerRef.current) return Promise.resolve(null);
       const id = `inspect-${++routeCounterRef.current}`;
       return new Promise<PointWayInfo | null>((resolve) => {
@@ -1967,7 +2152,8 @@ export function useRouting(isOfflineMode: boolean) {
       fallbackMidpoint?: [number, number],
       options?: { kind?: 'segment' | 'variant'; baseStartM?: number; baseEndM?: number },
     ): Promise<void> => {
-      if (!workerRef.current || branchCoords.length < 2) return;
+      const useServer = effectiveEngineRef.current === 'server';
+      if ((!useServer && !workerRef.current) || branchCoords.length < 2) return;
       const slotIdx = activeSlotIdxRef.current;
       const activeSlot = slotsRef.current[slotIdx];
       if (!activeSlot || activeSlot.waypoints.length < 2 || !activeSlot.route) return;
@@ -1993,21 +2179,46 @@ export function useRouting(isOfflineMode: boolean) {
           .map(([lon, lat]) => `<trkpt lat="${lat}" lon="${lon}"/>`)
           .join('')}</trkseg></trk></gpx>`;
 
-        const id = `match-branch-${++routeCounterRef.current}`;
-        const matchRes = await new Promise<{ waypoints: LatLon[] | null; error?: string }>(
-          (resolve) => {
-            pendingMatchCallbacksRef.current.set(id, resolve);
-            workerRef.current?.postMessage({
-              type: 'MATCH_WAYPOINTS_REQUEST',
-              id,
-              payload: {
+        let matchRes: { waypoints: LatLon[] | null; error?: string };
+        if (effectiveEngineRef.current === 'server') {
+          branchMatchAbortRef.current?.abort();
+          const controller = new AbortController();
+          branchMatchAbortRef.current = controller;
+          try {
+            const matched = await apiMatchGpx(
+              {
                 gpxXml,
                 profile: activeSlot.profile,
+                profileDsl: resolveCustomProfileDsl(activeSlot.profile),
                 toleranceM: 35,
               },
-            } satisfies WorkerMessage);
-          },
-        );
+              { signal: controller.signal },
+            );
+            matchRes = { waypoints: matched.waypoints };
+          } catch (err) {
+            if (controller.signal.aborted) return;
+            matchRes = {
+              waypoints: null,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        } else {
+          const id = `match-branch-${++routeCounterRef.current}`;
+          matchRes = await new Promise<{ waypoints: LatLon[] | null; error?: string }>(
+            (resolve) => {
+              pendingMatchCallbacksRef.current.set(id, resolve);
+              workerRef.current?.postMessage({
+                type: 'MATCH_WAYPOINTS_REQUEST',
+                id,
+                payload: {
+                  gpxXml,
+                  profile: activeSlot.profile,
+                  toleranceM: 35,
+                },
+              } satisfies WorkerMessage);
+            },
+          );
+        }
 
         const currentSlot = slotsRef.current[activeSlotIdxRef.current];
         const currentSig = (currentSlot?.waypoints || [])
@@ -2044,7 +2255,7 @@ export function useRouting(isOfflineMode: boolean) {
       }
       updateRouteWaypoints(targetRouteIdx, nextWaypoints, true);
     },
-    [updateRouteWaypoints],
+    [resolveCustomProfileDsl, updateRouteWaypoints],
   );
 
   const importGpxContent = useCallback(
@@ -2054,7 +2265,8 @@ export function useRouting(isOfflineMode: boolean) {
       targetSlotIdx?: number,
       opts?: { isRelaxedAttempt?: boolean; profileOverride?: ProfileName },
     ) => {
-      if (!workerRef.current) return;
+      const useServer = effectiveEngineRef.current === 'server';
+      if (!useServer && !workerRef.current) return;
       const slotIdx =
         targetSlotIdx !== undefined && targetSlotIdx >= 0 && targetSlotIdx < slotsRef.current.length
           ? targetSlotIdx
@@ -2093,7 +2305,42 @@ export function useRouting(isOfflineMode: boolean) {
       };
       activeSlotRouteIdRef.current[primaryIdx] = null;
 
-      workerRef.current.postMessage({
+      if (useServer) {
+        importAbortRef.current?.abort();
+        const controller = new AbortController();
+        importAbortRef.current = controller;
+
+        void apiMatchGpx(
+          {
+            gpxXml,
+            profile: profileId,
+            profileDsl: resolveCustomProfileDsl(profileId),
+            toleranceM,
+          },
+          { signal: controller.signal },
+        )
+          .then((payload) => {
+            if (importAbortRef.current === controller) importAbortRef.current = null;
+            if (controller.signal.aborted) return;
+            handleEngineMessageRef.current({
+              type: 'IMPORT_GPX_SUCCESS',
+              id,
+              payload,
+            });
+          })
+          .catch((err: unknown) => {
+            if (importAbortRef.current === controller) importAbortRef.current = null;
+            if (controller.signal.aborted) return;
+            handleEngineMessageRef.current({
+              type: 'IMPORT_GPX_FAILED',
+              id,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+        return;
+      }
+
+      workerRef.current?.postMessage({
         type: 'IMPORT_GPX_REQUEST',
         id,
         payload: {
@@ -2103,7 +2350,7 @@ export function useRouting(isOfflineMode: boolean) {
         },
       } satisfies WorkerMessage);
     },
-    [],
+    [resolveCustomProfileDsl],
   );
 
   const importGpxFile = useCallback(
@@ -2120,15 +2367,39 @@ export function useRouting(isOfflineMode: boolean) {
 
   const updateCustomProfileDsl = useCallback(
     (profileId: ProfileName, content: string, recomputeActiveSlots = true) => {
-      if (!workerRef.current) return;
-      // Include `id` when recomputing so a freshly respawned Worker parses and validates the
-      // `.brf` script immediately via `CUSTOM_PROFILE_LOADED` instead of deferring parse errors.
-      workerRef.current.postMessage({
-        type: 'LOAD_CUSTOM_PROFILE',
-        id: recomputeActiveSlots ? String(++routeCounterRef.current) : undefined,
-        name: profileId,
-        content,
-      } satisfies WorkerMessage);
+      customDslCacheRef.current.set(profileId, content);
+
+      const useServer = effectiveEngineRef.current === 'server';
+      if (useServer) {
+        if (recomputeActiveSlots) {
+          validateAbortRef.current?.abort();
+          const controller = new AbortController();
+          validateAbortRef.current = controller;
+          void apiValidateProfile(content, { signal: controller.signal })
+            .then((res) => {
+              if (controller.signal.aborted) return;
+              handleEngineMessageRef.current({
+                type: 'CUSTOM_PROFILE_LOADED',
+                name: profileId,
+                ok: res.ok,
+                error: res.error,
+              });
+            })
+            .catch(() => {
+              // Route error will surface if the server is unreachable
+            });
+        }
+      } else {
+        if (!workerRef.current) return;
+        // Include `id` when recomputing so a freshly respawned Worker parses and validates the
+        // `.brf` script immediately via `CUSTOM_PROFILE_LOADED` instead of deferring parse errors.
+        workerRef.current.postMessage({
+          type: 'LOAD_CUSTOM_PROFILE',
+          id: recomputeActiveSlots ? String(++routeCounterRef.current) : undefined,
+          name: profileId,
+          content,
+        } satisfies WorkerMessage);
+      }
 
       if (recomputeActiveSlots) {
         const currentSlots = slotsRef.current;
@@ -2144,7 +2415,7 @@ export function useRouting(isOfflineMode: boolean) {
           );
           slotsRef.current = nextSlots;
           setSlotsState(nextSlots);
-          setStatus('Calculating route...');
+          setStatus(useServer ? 'Calculating route online...' : 'Calculating route...');
           setIsError(false);
           for (const idx of matchingSlotIndices) {
             postSlotRouteRequest(
@@ -2304,6 +2575,7 @@ export function useRouting(isOfflineMode: boolean) {
         record.id !== 'custom:__draft__' &&
         !slotsRef.current.some((s) => s.profile === 'custom:__draft__')
       ) {
+        customDslCacheRef.current.delete('custom:__draft__');
         workerRef.current?.postMessage({
           type: 'REMOVE_CUSTOM_PROFILE',
           name: 'custom:__draft__',
@@ -2330,6 +2602,7 @@ export function useRouting(isOfflineMode: boolean) {
         draftProfileRef.current = null;
         setDraftProfileState(null);
       }
+      customDslCacheRef.current.delete(profileId);
       workerRef.current?.postMessage({
         type: 'REMOVE_CUSTOM_PROFILE',
         name: profileId,
@@ -2375,6 +2648,7 @@ export function useRouting(isOfflineMode: boolean) {
           setCustomProfiles(nextCustom);
           saveCustomProfilesToStorage(nextCustom);
         }
+        customDslCacheRef.current.set(cp.id, cp.dsl);
         workerRef.current?.postMessage({
           type: 'LOAD_CUSTOM_PROFILE',
           name: cp.id,

@@ -18,6 +18,7 @@ declare global {
 const env = (import.meta as any).env || {};
 const DEFAULT_R2_BASE_URL = 'https://tiles.surita.dev';
 const DEFAULT_PUBLIC_WEB_URL = 'https://router.surita.dev';
+const DEFAULT_ROUTING_API_URL = 'https://router-api.surita.dev';
 
 /**
  * Returns true when running inside a native Capacitor WebView shell (Android/iOS).
@@ -59,6 +60,17 @@ export function getMapTileDownloadUrl(segmentId: string): string {
     ? String(env.VITE_MAP_TILES_BASE_URL).replace(/\/+$/, '')
     : defaultBase;
   return `${base}/${segmentId}.pmtiles`;
+}
+
+/**
+ * Resolves the base URL for the online routing API server (`rsrouter-server`).
+ * In Vite dev mode, returns `''` so `/api/*` requests go through the dev proxy.
+ */
+export function getRoutingApiBaseUrl(): string {
+  const defaultBase = env.DEV ? '' : DEFAULT_ROUTING_API_URL;
+  return env.VITE_ROUTING_API_URL
+    ? String(env.VITE_ROUTING_API_URL).replace(/\/+$/, '')
+    : defaultBase;
 }
 
 /**

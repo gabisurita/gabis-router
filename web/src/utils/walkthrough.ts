@@ -22,10 +22,39 @@ export type WalkthroughStepId =
 export type WalkthroughPlacement = 'right' | 'left' | 'top' | 'bottom' | 'center';
 export type WalkthroughOpenMenu = 'app' | 'compare' | 'export';
 
+export type IntroDataMode = 'online' | 'offline-on-demand' | 'fully-offline';
+
+export interface IntroDataModeOption {
+  id: IntroDataMode;
+  title: string;
+  recommended?: boolean;
+  summary: string;
+}
+
+export const INTRO_DATA_MODES: readonly IntroDataModeOption[] = [
+  {
+    id: 'online',
+    title: 'Online',
+    summary: 'Routes on the server. Instant start with no map graph download.',
+  },
+  {
+    id: 'offline-on-demand',
+    title: 'Offline on demand',
+    recommended: true,
+    summary: 'Routes in your browser. Downloads each region once when first used.',
+  },
+  {
+    id: 'fully-offline',
+    title: 'Fully offline',
+    summary: 'Downloads UK routing data and offline map tiles now for use without internet.',
+  },
+] as const;
+
 export interface WalkthroughStep {
   id: WalkthroughStepId;
   title: string;
   body: string;
+  asksRoutingMode?: boolean;
   regionNotice?: string;
   downloadConsentNote?: string;
   targetSelector?: string;
@@ -43,11 +72,8 @@ export const WALKTHROUGH_STEPS: readonly WalkthroughStep[] = [
   {
     id: 'routing',
     title: 'Plot a route on the map',
-    body: 'Click the map, search places, or use your location to set start and end points. Drag the route line to bend it, or right-click any road to inspect tags and place avoid areas.',
-    regionNotice:
-      'Works offline per region. Each region downloads its routing map to your browser once, so your first route there may take a moment.',
-    downloadConsentNote:
-      'By continuing, you agree to download the UK region data to demonstrate a sample route.',
+    body: 'Click the map or search places to set start and end points. Drag the route line to bend it, or right-click any road to inspect tags. Choose how you want routing to work:',
+    asksRoutingMode: true,
     targetSelector: '.waypoints-section',
     preferredPlacement: 'right',
     requiresSidebarExpanded: true,
@@ -118,7 +144,7 @@ export const WALKTHROUGH_STEPS: readonly WalkthroughStep[] = [
   {
     id: 'map-offline',
     title: 'Map layers, 3D terrain, and offline mode',
-    body: 'Use the map controls to switch styles, view the legend, or tilt into 3D terrain. Open Menu → Settings & offline data to download UK map and routing data ahead of time for full offline use.',
+    body: 'Use the map controls to switch styles, view the legend, or tilt into 3D terrain. Open Menu → Settings & offline data anytime to switch between Online, Offline on demand, and Fully offline mode.',
     targetSelector: '#map .maplibregl-ctrl-top-right',
     preferredPlacement: 'left',
     collapseSidebarOnMobile: true,

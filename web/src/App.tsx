@@ -47,6 +47,7 @@ import {
   markWalkthroughSeen,
   shouldAutoStartWalkthrough,
   WALKTHROUGH_DEMO_WAYPOINTS,
+  type IntroDataMode,
   type WalkthroughOpenMenu,
   type WalkthroughStep,
 } from './utils/walkthrough.ts';
@@ -72,7 +73,7 @@ export const App: React.FC = () => {
     (msg) => routing.setStatus(msg),
   );
 
-  const routing = useRouting(offline.isOfflineMode);
+  const routing = useRouting(offline.isOfflineMode, settings.routingEngine);
 
   const allCustomProfiles = useMemo(
     () => [...routing.customProfiles, ...routing.ephemeralProfiles],
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
     activeSlot: routing.slots[routing.activeSlotIdx],
     activeSlotIdx: routing.activeSlotIdx,
     isOfflineMode: offline.isOfflineMode,
+    routingEngine: settings.routingEngine,
     customProfiles: allCustomProfiles,
     draftProfile: routing.draftProfile,
     getProfileMeta: routing.getProfileMeta,
@@ -148,6 +150,13 @@ export const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
   const [isWalkthroughOpen, setIsWalkthroughOpen] = useState<boolean>(false);
+  const [introDataMode, setIntroDataMode] = useState<IntroDataMode>(() =>
+    offline.isOfflineMode
+      ? 'fully-offline'
+      : settings.routingEngine === 'server'
+        ? 'online'
+        : 'offline-on-demand',
+  );
   const [walkthroughMenu, setWalkthroughMenu] = useState<WalkthroughOpenMenu | null>(null);
   const preWalkthroughUiRef = useRef<{
     controlsCollapsed: boolean;
@@ -847,6 +856,13 @@ export const App: React.FC = () => {
     setIsProfileEditorOpen(false);
     setHoveredLibraryRoute(null);
     setIsRouteLibraryOpen(false);
+    setIntroDataMode(
+      offline.isOfflineMode
+        ? 'fully-offline'
+        : settings.routingEngine === 'server'
+          ? 'online'
+          : 'offline-on-demand',
+    );
     setIsWalkthroughOpen(true);
   }, [
     cancelWalkthroughAutoStart,
@@ -855,7 +871,46 @@ export const App: React.FC = () => {
     isProfileEditorOpen,
     isRouteLibraryOpen,
     isRouteInfoCollapsed,
+    offline.isOfflineMode,
+    settings.routingEngine,
   ]);
+
+  const handleSelectIntroMode = useCallback(
+    (mode: IntroDataMode) => {
+      setIntroDataMode(mode);
+      if (mode === 'online') {
+        if (offline.isOfflineMode) offline.setOfflineMode(false);
+        settings.changeRoutingEngine('server');
+      } else if (mode === 'offline-on-demand') {
+        if (offline.isOfflineMode) offline.setOfflineMode(false);
+        settings.changeRoutingEngine('browser');
+      } else {
+        settings.changeRoutingEngine('browser');
+      }
+    },
+    [offline, settings],
+  );
+
+  const handleConfirmIntroMode = useCallback(
+    (mode: IntroDataMode) => {
+      if (mode === 'online') {
+        if (offline.isOfflineMode) offline.setOfflineMode(false);
+        settings.changeRoutingEngine('server');
+        return;
+      }
+      settings.changeRoutingEngine('browser');
+      if (mode === 'offline-on-demand') {
+        if (offline.isOfflineMode) offline.setOfflineMode(false);
+        return;
+      }
+      if (offline.bundleStatus.ready) {
+        offline.setOfflineMode(true);
+      } else if (!offline.downloadProgress.active) {
+        void offline.downloadBundle({ enableOfflineOnComplete: true });
+      }
+    },
+    [offline, settings],
+  );
 
   const handleCloseWalkthrough = useCallback(() => {
     markWalkthroughSeen();
@@ -1175,12 +1230,14 @@ export const App: React.FC = () => {
         onChangeUnits={settings.changeUnits}
         theme={settings.theme}
         onChangeTheme={settings.changeTheme}
+        routingEngine={settings.routingEngine}
+        onChangeRoutingEngine={settings.changeRoutingEngine}
         isOfflineMode={offline.isOfflineMode}
         onToggleOfflineMode={offline.setOfflineMode}
         bundleStatus={offline.bundleStatus}
         snapshotDate={offline.snapshotDate}
         downloadProgress={offline.downloadProgress}
-        onDownloadOffline={offline.downloadBundle}
+        onDownloadOffline={() => void offline.downloadBundle()}
         onUpdateOffline={offline.updateBundle}
         onDeleteOffline={offline.deleteBundle}
         onRefreshOfflineStatus={offline.refreshStatus}
@@ -1192,10 +1249,15 @@ export const App: React.FC = () => {
         isOpen={isWalkthroughOpen}
         onClose={handleCloseWalkthrough}
         onPrepareStep={handlePrepareWalkthroughStep}
+        selectedMode={introDataMode}
+        onSelectMode={handleSelectIntroMode}
+        onConfirmIntroMode={handleConfirmIntroMode}
+        offlineBundleReady={offline.bundleStatus.ready}
+        offlineDownloadActive={offline.downloadProgress.active}
         hasRoute={Boolean(routing.currentRoute)}
         isRouting={routing.isRouting}
         routingStatus={routing.status}
-        layoutTrigger={`${Boolean(routing.currentRoute)}:${routing.isRouting}:${isRouteInfoCollapsed}:${isControlsCollapsed}:${walkthroughMenu ?? ''}`}
+        layoutTrigger={`${Boolean(routing.currentRoute)}:${routing.isRouting}:${isRouteInfoCollapsed}:${isControlsCollapsed}:${walkthroughMenu ?? ''}:${introDataMode}`}
       />
     </PopoverProvider>
   );

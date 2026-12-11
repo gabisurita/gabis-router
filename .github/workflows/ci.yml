@@ -104,6 +104,7 @@ jobs:
         env:
           VITE_SEGMENTS_BASE_URL: https://tiles.surita.dev/segments4
           VITE_MAP_TILES_BASE_URL: https://tiles.surita.dev/map-tiles
+          VITE_ROUTING_API_URL: https://router-api.surita.dev
           VITE_PUBLIC_WEB_URL: https://router.surita.dev
           VITE_THUNDERFOREST_KEY: ${{ secrets.VITE_THUNDERFOREST_KEY || vars.VITE_THUNDERFOREST_KEY }}
         run: npm --prefix web run build

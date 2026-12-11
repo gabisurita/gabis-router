@@ -174,6 +174,11 @@ export default defineConfig({
         }
       : undefined,
     proxy: {
+      '/api': {
+        target: process.env.VITE_DEV_API_TARGET || 'https://router-api.surita.dev',
+        changeOrigin: true,
+        headers: { origin: 'http://localhost:3000' },
+      },
       '/segments4': {
         target: 'https://brouter.de/brouter/segments4',
         changeOrigin: true,
@@ -191,6 +196,11 @@ export default defineConfig({
         }
       : undefined,
     proxy: {
+      '/api': {
+        target: process.env.VITE_DEV_API_TARGET || 'https://router-api.surita.dev',
+        changeOrigin: true,
+        headers: { origin: 'http://localhost:3000' },
+      },
       '/segments4': {
         target: 'https://brouter.de/brouter/segments4',
         changeOrigin: true,

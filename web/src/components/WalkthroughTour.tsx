@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   clampSpotlightRect,
   computeWalkthroughCardLayout,
+  INTRO_DATA_MODES,
   WALKTHROUGH_DESKTOP_CARD_WIDTH,
   WALKTHROUGH_STEPS,
+  type IntroDataMode,
   type RectBox,
   type WalkthroughStep,
 } from '../utils/walkthrough.ts';
@@ -14,6 +16,11 @@ interface WalkthroughTourProps {
   isOpen: boolean;
   onClose: () => void;
   onPrepareStep?: (step: WalkthroughStep) => void;
+  selectedMode?: IntroDataMode;
+  onSelectMode?: (mode: IntroDataMode) => void;
+  onConfirmIntroMode?: (mode: IntroDataMode) => void;
+  offlineBundleReady?: boolean;
+  offlineDownloadActive?: boolean;
   hasRoute?: boolean;
   isRouting?: boolean;
   routingStatus?: string;
@@ -103,6 +110,11 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
   isOpen,
   onClose,
   onPrepareStep,
+  selectedMode = 'offline-on-demand',
+  onSelectMode,
+  onConfirmIntroMode,
+  offlineBundleReady = false,
+  offlineDownloadActive = false,
   hasRoute = false,
   isRouting = false,
   routingStatus,
@@ -270,20 +282,26 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
     (nextIdx: number) => {
       const clamped = Math.max(0, Math.min(totalSteps - 1, nextIdx));
       if (clamped === stepIndex) return;
+      if (stepIndex === 0 && clamped > 0 && step.asksRoutingMode) {
+        onConfirmIntroMode?.(selectedMode);
+      }
       setDirection(clamped > stepIndex ? 'next' : 'prev');
       setStepIndex(clamped);
     },
-    [stepIndex, totalSteps],
+    [onConfirmIntroMode, selectedMode, step.asksRoutingMode, stepIndex, totalSteps],
   );
 
   const handleNext = useCallback(() => {
     if (isLast) {
       onClose();
     } else {
+      if (isFirst && step.asksRoutingMode) {
+        onConfirmIntroMode?.(selectedMode);
+      }
       setDirection('next');
       setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
     }
-  }, [isLast, onClose, totalSteps]);
+  }, [isFirst, isLast, onClose, onConfirmIntroMode, selectedMode, step.asksRoutingMode, totalSteps]);
 
   const handlePrev = useCallback(() => {
     if (!isFirst) {
@@ -355,8 +373,10 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
   const showSampleLoading = Boolean(step.demonstratesRoute && isRouting && !hasRoute);
   const nextLabel = isLast
     ? 'Start planning'
-    : isFirst && !hasRoute && step.downloadConsentNote
-      ? 'Continue'
+    : isFirst && step.asksRoutingMode
+      ? selectedMode === 'fully-offline' && !offlineBundleReady && !offlineDownloadActive
+        ? 'Download & continue'
+        : 'Continue'
       : 'Next';
 
   return (
@@ -447,6 +467,44 @@ export const WalkthroughTour: React.FC<WalkthroughTourProps> = ({
             )}
             <h3 id="walkthrough-title">{step.title}</h3>
             <p id="walkthrough-desc">{step.body}</p>
+            {step.asksRoutingMode && (
+              <div className="wt-mode-picker" role="radiogroup" aria-label="Routing mode">
+                {INTRO_DATA_MODES.map((opt) => {
+                  const isSelected = selectedMode === opt.id;
+                  const summary =
+                    opt.id === 'fully-offline'
+                      ? offlineBundleReady
+                        ? 'UK offline data is already downloaded on this device.'
+                        : offlineDownloadActive
+                          ? 'Downloading UK offline data in the background...'
+                          : opt.summary
+                      : opt.summary;
+                  return (
+                    <button
+                      key={opt.id}
+                      id={`btn-wt-mode-${opt.id}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      data-mode={opt.id}
+                      className={`wt-mode-option ${isSelected ? 'selected' : ''}`}
+                      onClick={() => onSelectMode?.(opt.id)}
+                    >
+                      <span className="wt-mode-radio" aria-hidden="true" />
+                      <span className="wt-mode-body">
+                        <span className="wt-mode-head">
+                          <span className="wt-mode-title">{opt.title}</span>
+                          {opt.recommended && (
+                            <span className="wt-mode-badge">Recommended</span>
+                          )}
+                        </span>
+                        <span className="wt-mode-desc">{summary}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {step.regionNotice && (
               <div className="wt-region-notice">
                 <Icon name="info" size={14} className="wt-region-notice-icon" />

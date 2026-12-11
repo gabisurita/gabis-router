@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import type { Units } from '../format.ts';
 import type { Theme } from '../theme.ts';
+import type { RoutingEngine } from '../routing-engine.ts';
 import type { OfflineBundleStatus, DownloadProgress } from '../hooks/useOffline.ts';
 import { InfoButton } from './TooltipPopover.tsx';
 import { Icon } from './common/Icon.tsx';
@@ -15,6 +16,8 @@ interface SettingsSectionProps {
   onChangeUnits: (units: Units) => void;
   theme: Theme;
   onChangeTheme: (theme: Theme) => void;
+  routingEngine: RoutingEngine;
+  onChangeRoutingEngine: (engine: RoutingEngine) => void;
   isOfflineMode: boolean;
   onToggleOfflineMode: (enabled: boolean) => void;
   bundleStatus: OfflineBundleStatus;
@@ -33,6 +36,8 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
   onChangeUnits,
   theme,
   onChangeTheme,
+  routingEngine,
+  onChangeRoutingEngine,
   isOfflineMode,
   onToggleOfflineMode,
   bundleStatus,
@@ -131,6 +136,32 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                 <option value="dark">Dark</option>
               </select>
             </div>
+          </div>
+
+          <div className="field routing-engine-field">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <label htmlFor="select-routing-engine">Routing Mode</label>
+              <InfoButton
+                tooltip="Offline on demand routes privately in your browser after downloading each region once. Online routes on the server with no region download."
+                ariaLabel="About Routing Mode"
+              />
+            </div>
+            <select
+              id="select-routing-engine"
+              value={isOfflineMode ? 'browser' : routingEngine}
+              disabled={isOfflineMode}
+              onChange={(e) => onChangeRoutingEngine(e.target.value as RoutingEngine)}
+            >
+              <option value="browser">Offline on demand (Browser)</option>
+              <option value="server">Online (Server)</option>
+            </select>
+            <p className="offline-card-desc" style={{ marginTop: '4px' }}>
+              {isOfflineMode
+                ? 'Offline mode always computes routes locally in your browser.'
+                : routingEngine === 'server'
+                  ? 'Routes are computed on router-api.surita.dev with no graph download.'
+                  : 'Routes are computed privately in your browser. Each region downloads once when used.'}
+            </p>
           </div>
 
           <div className="field offline-section">

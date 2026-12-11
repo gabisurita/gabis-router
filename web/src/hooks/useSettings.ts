@@ -9,12 +9,19 @@ import {
   setThunderforestKey as setGlobalThunderforestKey,
   type Basemap,
 } from '../basemap.ts';
+import {
+  getRoutingEngine,
+  setRoutingEngine as setGlobalRoutingEngine,
+  onRoutingEngineChange,
+  type RoutingEngine,
+} from '../routing-engine.ts';
 
 export function useSettings() {
   const [units, setUnitsState] = useState<Units>(() => getUnits());
   const [theme, setThemeState] = useState<Theme>(() => getTheme());
   const [basemap, setBasemapState] = useState<Basemap>(() => getBasemap());
   const [thunderforestKey, setThunderforestKeyState] = useState<string>(() => getThunderforestKey());
+  const [routingEngine, setRoutingEngineState] = useState<RoutingEngine>(() => getRoutingEngine());
 
   useEffect(() => {
     const unsubUnits = onUnitsChange(() => setUnitsState(getUnits()));
@@ -23,10 +30,14 @@ export function useSettings() {
       setBasemapState(getBasemap());
       setThunderforestKeyState(getThunderforestKey());
     });
+    const unsubRoutingEngine = onRoutingEngineChange(() =>
+      setRoutingEngineState(getRoutingEngine()),
+    );
     return () => {
       unsubUnits();
       unsubTheme();
       unsubBasemap();
+      unsubRoutingEngine();
     };
   }, []);
 
@@ -50,6 +61,11 @@ export function useSettings() {
     setThunderforestKeyState(getThunderforestKey());
   }, []);
 
+  const changeRoutingEngine = useCallback((next: RoutingEngine) => {
+    setGlobalRoutingEngine(next);
+    setRoutingEngineState(next);
+  }, []);
+
   return {
     units,
     changeUnits,
@@ -59,5 +75,7 @@ export function useSettings() {
     changeBasemap,
     thunderforestKey,
     changeThunderforestKey,
+    routingEngine,
+    changeRoutingEngine,
   };
 }

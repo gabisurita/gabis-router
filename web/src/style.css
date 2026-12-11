@@ -7211,6 +7211,100 @@ button.rl-stop-pill.is-clickable:hover {
   font-weight: 600;
 }
 
+.wt-mode-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.wt-mode-option {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.wt-mode-option:hover {
+  border-color: var(--accent-border);
+}
+
+.wt-mode-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+
+.wt-mode-radio {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-3, var(--text-2));
+  flex-shrink: 0;
+  margin-top: 2px;
+  position: relative;
+}
+
+.wt-mode-option.selected .wt-mode-radio {
+  border-color: var(--accent);
+}
+
+.wt-mode-option.selected .wt-mode-radio::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.wt-mode-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wt-mode-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wt-mode-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.wt-mode-badge {
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.wt-mode-desc {
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--text-2);
+}
+
 .wt-footer {
   display: flex;
   align-items: center;
@@ -8570,6 +8664,25 @@ button.rl-stop-pill.is-clickable:hover {
   .wt-region-notice {
     padding: 6px 9px;
     font-size: 0.72rem;
+  }
+
+  .wt-mode-picker {
+    gap: 5px;
+    margin-top: 4px;
+  }
+
+  .wt-mode-option {
+    padding: 6px 8px;
+    gap: 7px;
+  }
+
+  .wt-mode-title {
+    font-size: 0.76rem;
+  }
+
+  .wt-mode-desc {
+    font-size: 0.69rem;
+    line-height: 1.3;
   }
 
   .wt-footer {

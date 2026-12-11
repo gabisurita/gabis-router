@@ -20,6 +20,7 @@ import { extractRouteWarnings } from './utils/warnings.ts';
 import { searchPlaces } from './geocoding.ts';
 import type { AvoidArea, LatLon, ProfileName } from './types.ts';
 import type { Basemap } from './basemap.ts';
+import type { RoutingEngine } from './routing-engine.ts';
 import type { Theme } from './theme.ts';
 import type { Units } from './format.ts';
 import { getOfflineStyle, getOnlineStyle } from './utils/map-styles.ts';
@@ -215,6 +216,7 @@ function buildStateSnapshot(ctx: McpBridgeContext) {
       units: ctx.settings.units,
       theme: ctx.settings.theme,
       basemap: ctx.settings.basemap,
+      routingEngine: ctx.settings.routingEngine,
       isOfflineMode: ctx.offline.isOfflineMode,
       viewport: {
         width: simulatedViewport?.width || window.innerWidth,
@@ -905,6 +907,9 @@ async function handleMcpCommand(payload: {
           if (args.units) cur.settings.changeUnits(args.units as Units);
           if (args.theme) cur.settings.changeTheme(args.theme as Theme);
           if (args.basemap) cur.settings.changeBasemap(args.basemap as Basemap);
+          if (args.routingEngine === 'browser' || args.routingEngine === 'server') {
+            cur.settings.changeRoutingEngine(args.routingEngine as RoutingEngine);
+          }
           if (typeof args.offlineMode === 'boolean') {
             cur.offline.setOfflineMode(args.offlineMode);
           }

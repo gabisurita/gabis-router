@@ -37,6 +37,7 @@ self.addEventListener('activate', (event) => {
 
 function isDataRequest(url) {
   return (
+    url.pathname.startsWith('/api/') ||
     url.pathname.endsWith('.rd5') ||
     url.pathname.endsWith('.brf') ||
     url.pathname.endsWith('.dat') ||
