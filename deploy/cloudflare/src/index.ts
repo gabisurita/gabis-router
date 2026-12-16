@@ -10,39 +10,42 @@ interface Env {
   ROUTE_RATE_LIMITER: RateLimitBinding;
   GPX_RATE_LIMITER: RateLimitBinding;
   GLOBAL_RATE_LIMITER: RateLimitBinding;
+  HEALTH_RATE_LIMITER: RateLimitBinding;
 }
 
-const ALLOWED_ORIGINS = new Set([
-  'https://router.surita.dev',
-  'http://localhost:3000',
-  'https://localhost:3000',
-  'https://localhost',
-  'capacitor://localhost',
-]);
-
 interface RouteRule {
-  method: string;
+  method: 'GET' | 'POST';
   maxBodyBytes: number;
-  limiter?: 'route' | 'gpx';
+  requireJson?: boolean;
+  limiter: 'health' | 'route' | 'gpx';
 }
 
 const ALLOWED_ROUTES: Record<string, RouteRule> = {
-  '/health': { method: 'GET', maxBodyBytes: 0 },
+  '/health': { method: 'GET', maxBodyBytes: 0, limiter: 'health' },
   '/api/inspect': { method: 'GET', maxBodyBytes: 0, limiter: 'route' },
-  '/api/route': { method: 'POST', maxBodyBytes: 256 * 1024, limiter: 'route' },
-  '/api/profile/validate': { method: 'POST', maxBodyBytes: 160 * 1024, limiter: 'route' },
-  '/api/match-gpx': { method: 'POST', maxBodyBytes: 4 * 1024 * 1024, limiter: 'gpx' },
+  '/api/route': { method: 'POST', maxBodyBytes: 256 * 1024, requireJson: true, limiter: 'route' },
+  '/api/profile/validate': {
+    method: 'POST',
+    maxBodyBytes: 160 * 1024,
+    requireJson: true,
+    limiter: 'route',
+  },
+  '/api/match-gpx': {
+    method: 'POST',
+    maxBodyBytes: 4 * 1024 * 1024,
+    requireJson: true,
+    limiter: 'gpx',
+  },
 };
 
-function applyResponseHeaders(headers: Headers, origin: string | null): void {
-  headers.delete('Access-Control-Allow-Origin');
-  headers.delete('Access-Control-Allow-Methods');
-  headers.delete('Access-Control-Allow-Headers');
-  headers.delete('Access-Control-Max-Age');
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
-    headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Vary', 'Origin');
-  }
+function isJsonContentType(headerVal: string | null): boolean {
+  if (!headerVal) return false;
+  const mediaType = headerVal.split(';', 1)[0]?.trim().toLowerCase();
+  return mediaType === 'application/json';
+}
+
+function applyResponseHeaders(headers: Headers): void {
+  headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept');
   headers.set('Access-Control-Max-Age', '86400');
@@ -50,17 +53,40 @@ function applyResponseHeaders(headers: Headers, origin: string | null): void {
   headers.set('Cache-Control', 'no-store');
 }
 
+function logEdgeRejection(request: Request, url: URL, status: number, reason: string): void {
+  const cf = request.cf as
+    | { country?: string; asn?: number; asOrganization?: string }
+    | undefined;
+  const ua = (request.headers.get('User-Agent') || '').slice(0, 120);
+  console.log(
+    JSON.stringify({
+      event: 'edge_reject',
+      reason,
+      status,
+      method: request.method,
+      path: url.pathname.slice(0, 200),
+      country: cf?.country ?? null,
+      asn: cf?.asn ?? null,
+      asOrg: cf?.asOrganization ?? null,
+      ua,
+    }),
+  );
+}
+
 function edgeJsonError(
+  request: Request,
+  url: URL,
   status: number,
+  reason: string,
   error: string,
-  origin: string | null,
   extraHeaders?: Record<string, string>,
 ): Response {
+  logEdgeRejection(request, url, status, reason);
   const headers = new Headers({
     'Content-Type': 'application/json',
     ...extraHeaders,
   });
-  applyResponseHeaders(headers, origin);
+  applyResponseHeaders(headers);
   return new Response(JSON.stringify({ error }), { status, headers });
 }
 
@@ -77,62 +103,80 @@ export class RsrouterContainer extends Container<Env> {
     RSROUTER_MAX_CONCURRENCY: '3',
     RSROUTER_MAX_QUEUE: '16',
     RSROUTER_MAX_ROUTE_KM: '1500',
+    RSROUTER_CORS_ORIGINS: '*',
   };
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const origin = request.headers.get('Origin');
 
     // Answer CORS preflight at the edge without waking a sleeping container.
     if (request.method === 'OPTIONS') {
       const headers = new Headers();
-      applyResponseHeaders(headers, origin);
+      applyResponseHeaders(headers);
       return new Response(null, { status: 204, headers });
     }
 
-    // Reject browser requests from disallowed origins before waking the container.
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
-      return edgeJsonError(403, 'Origin not allowed', null);
-    }
-
-    // Reject unknown routes, wrong methods, and oversized payloads before waking the container.
+    // Reject unknown routes, wrong methods, missing Content-Type, and oversized payloads before waking the container.
     const rule = ALLOWED_ROUTES[url.pathname];
     if (!rule) {
-      return edgeJsonError(404, 'Not found', origin);
+      return edgeJsonError(request, url, 404, 'unknown_path', 'Not found');
     }
     if (request.method !== rule.method) {
-      return edgeJsonError(405, 'Method not allowed', origin, { Allow: `${rule.method}, OPTIONS` });
+      return edgeJsonError(request, url, 405, 'method_not_allowed', 'Method not allowed', {
+        Allow: `${rule.method}, OPTIONS`,
+      });
+    }
+    if (rule.requireJson && !isJsonContentType(request.headers.get('Content-Type'))) {
+      return edgeJsonError(
+        request,
+        url,
+        415,
+        'unsupported_media_type',
+        'Content-Type must be application/json',
+      );
     }
     const contentLengthHeader = request.headers.get('Content-Length');
     if (contentLengthHeader) {
       const len = Number(contentLengthHeader);
       if (!Number.isFinite(len) || len < 0 || len > rule.maxBodyBytes) {
-        return edgeJsonError(413, 'Request payload too large', origin);
+        return edgeJsonError(request, url, 413, 'payload_too_large', 'Request payload too large');
       }
     }
 
-    // Enforce global and per-IP rate limits at the edge before touching container compute.
-    if (rule.limiter) {
-      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-      const checks: Array<Promise<{ success: boolean }>> = [
-        env.GLOBAL_RATE_LIMITER.limit({ key: 'global' }),
-      ];
-      if (rule.limiter === 'gpx') {
-        checks.push(env.GPX_RATE_LIMITER.limit({ key: `gpx:${clientIp}` }));
-      } else {
-        checks.push(
-          env.ROUTE_BURST_LIMITER.limit({ key: `burst:${clientIp}` }),
-          env.ROUTE_RATE_LIMITER.limit({ key: `route:${clientIp}` }),
-        );
-      }
-      const results = await Promise.all(checks);
-      if (results.some((r) => !r.success)) {
-        return edgeJsonError(429, 'Rate limit exceeded, please retry shortly', origin, {
-          'Retry-After': '10',
-        });
-      }
+    // Enforce Cloudflare edge rate limits on every endpoint before touching container compute.
+    const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const checks: Array<Promise<{ success: boolean }>> = [
+      env.GLOBAL_RATE_LIMITER.limit({ key: 'global' }),
+    ];
+    if (rule.limiter === 'health') {
+      checks.push(env.HEALTH_RATE_LIMITER.limit({ key: `health:${clientIp}` }));
+    } else if (rule.limiter === 'gpx') {
+      checks.push(env.GPX_RATE_LIMITER.limit({ key: `gpx:${clientIp}` }));
+    } else {
+      checks.push(
+        env.ROUTE_BURST_LIMITER.limit({ key: `burst:${clientIp}` }),
+        env.ROUTE_RATE_LIMITER.limit({ key: `route:${clientIp}` }),
+      );
+    }
+    const results = await Promise.all(checks);
+    if (results.some((r) => !r.success)) {
+      return edgeJsonError(
+        request,
+        url,
+        429,
+        `rate_limited_${rule.limiter}`,
+        'Rate limit exceeded, please retry shortly',
+        { 'Retry-After': '10' },
+      );
+    }
+
+    // Answer /health at the edge without waking the container unless ?deep=1 is requested.
+    if (url.pathname === '/health' && url.searchParams.get('deep') !== '1') {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      applyResponseHeaders(headers);
+      return new Response(JSON.stringify({ status: 'ok', edge: true }), { status: 200, headers });
     }
 
     // Route traffic to one warm instance so users share the ephemeral R2 square cache and cell LRU.
@@ -140,7 +184,7 @@ export default {
     const upstream = await container.fetch(request);
 
     const headers = new Headers(upstream.headers);
-    applyResponseHeaders(headers, origin);
+    applyResponseHeaders(headers);
 
     return new Response(upstream.body, {
       status: upstream.status,
