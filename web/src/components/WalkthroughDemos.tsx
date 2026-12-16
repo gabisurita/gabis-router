@@ -339,13 +339,13 @@ const SaveExportDemo: React.FC = () => (
       <path d="M28 96 C66 80 110 98 156 76 L156 108 L12 108 Z" className="wt-map-water" />
       <path
         d="M30 82 C54 64 78 44 104 48 C120 50 132 36 142 32"
-        stroke="#2563eb"
+        stroke="var(--accent)"
         strokeWidth="3.5"
         strokeLinecap="round"
         fill="none"
       />
-      <circle cx="30" cy="82" r="5.5" fill="#16a34a" stroke="#ffffff" strokeWidth="1.8" />
-      <circle cx="142" cy="32" r="5.5" fill="#dc2626" stroke="#ffffff" strokeWidth="1.8" />
+      <circle cx="30" cy="82" r="5.5" fill="#1f5e3b" stroke="#faf7f0" strokeWidth="1.8" />
+      <circle cx="142" cy="32" r="5.5" fill="#c84b24" stroke="#faf7f0" strokeWidth="1.8" />
     </g>
     <rect x="12" y="14" width="144" height="94" rx="8" className="wt-frame-stroke" />
 
@@ -357,7 +357,7 @@ const SaveExportDemo: React.FC = () => (
     {/* Right Save & export menu items */}
     <g className="wt-l-card wt-l-card-1">
       <rect x="166" y="14" width="162" height="38" rx="7" className="wt-subcard" />
-      <circle cx="180" cy="33" r="4" fill="#2563eb" />
+      <circle cx="180" cy="33" r="4" fill="var(--accent)" />
       <text x="191" y="30" className="wt-card-title">
         Export GPX
       </text>
@@ -403,7 +403,7 @@ const LibraryDemo: React.FC = () => (
     {/* Left route cards */}
     <g className="wt-l-card wt-l-card-1">
       <rect x="12" y="14" width="136" height="36" rx="7" className="wt-subcard" />
-      <circle cx="25" cy="28" r="4" fill="#2563eb" />
+      <circle cx="25" cy="28" r="4" fill="var(--accent)" />
       <text x="35" y="31" className="wt-card-title">
         Surrey Loop
       </text>
@@ -445,10 +445,10 @@ const LibraryDemo: React.FC = () => (
       <path d="M158 14 L256 14 C242 42 204 46 158 58 Z" className="wt-map-park" />
       <path d="M168 92 C206 76 264 98 328 74 L328 108 L158 108 Z" className="wt-map-water" />
 
-      {/* Track 1: Loop (Blue) */}
+      {/* Track 1: Loop */}
       <path
         d="M196 36 C214 22 246 28 244 48 C242 66 208 68 192 56 C182 48 186 42 196 36 Z"
-        stroke="#2563eb"
+        stroke="var(--accent)"
         className="wt-l-track wt-l-track-1"
       />
       {/* Track 2: Hills (Amber) */}

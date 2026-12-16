@@ -25,7 +25,7 @@ export function isDark(): boolean {
 
 function apply() {
   document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark() ? '#131519' : '#ffffff');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark() ? '#141715' : '#f1ede6');
   listeners.forEach((fn) => fn());
 }
 

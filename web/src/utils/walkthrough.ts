@@ -144,7 +144,7 @@ export const WALKTHROUGH_STEPS: readonly WalkthroughStep[] = [
   {
     id: 'map-offline',
     title: 'Map layers, 3D terrain, and offline mode',
-    body: 'Use the map controls to switch styles, view the legend, or tilt into 3D terrain. Open Menu → Settings & offline data anytime to switch between Online, Offline on demand, and Fully offline mode.',
+    body: 'Use the map controls to switch styles, view the legend, set cycle route overlays (Thin, Wide, or Off), or tilt into 3D terrain. Open Menu → Settings & offline data anytime to switch between Online, Offline on demand, and Fully offline mode.',
     targetSelector: '#map .maplibregl-ctrl-top-right',
     preferredPlacement: 'left',
     collapseSidebarOnMobile: true,

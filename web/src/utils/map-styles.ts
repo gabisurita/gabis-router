@@ -52,100 +52,156 @@ function getSpriteBaseUrl(): string {
   return 'https://router.surita.dev/sprites/ofm';
 }
 
-function buildCycleRouteHighlightLayers(): any[] {
-  const specs: Array<{
-    id: string;
-    minzoom: number;
-    filter: any[];
-    haloColor: any;
-    coreColor: any;
-    haloWidth: any[];
-    coreWidth: any[];
-    dashed?: boolean;
-  }> = [
-    // MTB route relations - gold-olive (distinct from orange route slot)
-    {
-      id: 'ocm-route-mtb',
-      minzoom: 8,
-      filter: ['==', ['get', 'network'], 'mtb'],
-      haloColor: '#fde047',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#a16207', 12, '#ca8a04', 16, '#eab308'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.4, 12, 2.6, 13, 6.5, 14, 13.5, 15, 20.0, 16, 27.0, 18, 38.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.9, 12, 1.3, 13, 1.8, 14, 2.5, 16, 3.6, 18, 5.0],
-    },
-    // LCN (Local Cycle Network) - lighter purple core with clear lilac halo
-    {
-      id: 'ocm-route-lcn',
-      minzoom: 8,
-      filter: ['all', ['==', ['get', 'network'], 'lcn'], ['!=', ['get', 'state'], 'proposed']],
-      haloColor: '#d8b4fe',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#9333ea', 12, '#a855f7', 16, '#b469ff'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.5, 12, 2.8, 13, 7.0, 14, 14.5, 15, 21.5, 16, 28.5, 18, 40.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.8, 18, 5.4],
-    },
-    {
-      id: 'ocm-route-lcn-proposed',
-      minzoom: 9,
-      filter: ['all', ['==', ['get', 'network'], 'lcn'], ['==', ['get', 'state'], 'proposed']],
-      haloColor: '#e2c6ff',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 9, '#9333ea', 12, '#a855f7', 16, '#b469ff'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 9, 1.1, 12, 2.5, 13, 6.2, 14, 13.0, 15, 19.5, 16, 26.0, 18, 36.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 9, 0.7, 12, 1.3, 13, 1.8, 14, 2.4, 16, 3.5, 18, 5.0],
-      dashed: true,
-    },
-    // RCN (Regional Cycle Network) - dark royal purple core with medium violet halo
-    {
-      id: 'ocm-route-rcn',
-      minzoom: 7,
-      filter: ['all', ['==', ['get', 'network'], 'rcn'], ['!=', ['get', 'state'], 'proposed']],
-      haloColor: '#b983f8',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 7, '#581c87', 12, '#6b21a8', 16, '#7e22ce'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 7, 1.0, 9, 1.4, 11, 2.0, 12, 3.0, 13, 7.5, 14, 15.2, 15, 22.5, 16, 30.0, 18, 42.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 7, 0.75, 10, 1.0, 12, 1.5, 13, 2.0, 14, 2.8, 16, 4.0, 18, 5.6],
-    },
-    {
-      id: 'ocm-route-rcn-proposed',
-      minzoom: 8,
-      filter: ['all', ['==', ['get', 'network'], 'rcn'], ['==', ['get', 'state'], 'proposed']],
-      haloColor: '#c99df9',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#581c87', 12, '#6b21a8', 16, '#7e22ce'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.4, 12, 2.7, 13, 6.8, 14, 14.0, 15, 20.5, 16, 27.5, 18, 38.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.7, 18, 5.2],
-      dashed: true,
-    },
-    // NCN & ICN (National & International Cycle Network) - warm orangy-red core with salmon halo
-    {
-      id: 'ocm-route-ncn',
-      minzoom: 5,
-      filter: [
-        'all',
-        ['match', ['get', 'network'], ['ncn', 'icn'], true, false],
-        ['!=', ['get', 'state'], 'proposed'],
-      ],
-      haloColor: '#fb9278',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 5, '#c82312', 12, '#dc2c18', 14, '#ef4423', 16, '#f25435'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 5, 0.9, 7, 1.2, 9, 1.6, 11, 2.2, 12, 3.4, 13, 8.0, 14, 16.0, 15, 23.5, 16, 31.5, 18, 44.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 5, 0.65, 8, 0.9, 11, 1.25, 12, 1.6, 13, 2.2, 15, 3.5, 18, 5.8],
-    },
-    {
-      id: 'ocm-route-ncn-proposed',
-      minzoom: 7,
-      filter: [
-        'all',
-        ['match', ['get', 'network'], ['ncn', 'icn'], true, false],
-        ['==', ['get', 'state'], 'proposed'],
-      ],
-      haloColor: '#fca590',
-      coreColor: ['interpolate', ['linear'], ['zoom'], 7, '#c82312', 12, '#dc2c18', 14, '#ef4423', 16, '#f25435'],
-      haloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 7, 1.0, 9, 1.4, 12, 3.0, 13, 7.2, 14, 14.8, 15, 21.5, 16, 29.0, 18, 40.0],
-      coreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 7, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.8, 18, 5.5],
-      dashed: true,
-    },
-  ];
+export type CycleRouteDisplayMode = 'thin' | 'wide' | 'off';
 
+interface CycleRouteSpec {
+  id: string;
+  minzoom: number;
+  filter: any[];
+  haloColor: any;
+  coreColor: any;
+  thinHaloWidth: any[];
+  thinCoreWidth: any[];
+  wideHaloWidth: any[];
+  wideCoreWidth: any[];
+  dashed?: boolean;
+}
+
+const CYCLE_ROUTE_SPECS: readonly CycleRouteSpec[] = [
+  // MTB route relations - gold-olive (distinct from orange route slot)
+  {
+    id: 'ocm-route-mtb',
+    minzoom: 8,
+    filter: ['==', ['get', 'network'], 'mtb'],
+    haloColor: '#fde047',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#a16207', 12, '#ca8a04', 16, '#eab308'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 8, 0.9, 10, 1.3, 12, 2.2, 13, 4.4, 14, 8.2, 15, 12.0, 16, 16.5, 18, 24.0],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 8, 0.65, 10, 0.85, 12, 1.2, 13, 1.6, 14, 2.1, 16, 3.0, 18, 4.2],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.4, 12, 2.6, 13, 6.5, 14, 13.5, 15, 20.0, 16, 27.0, 18, 38.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.9, 12, 1.3, 13, 1.8, 14, 2.5, 16, 3.6, 18, 5.0],
+  },
+  // LCN (Local Cycle Network) - lighter purple core with clear lilac halo
+  {
+    id: 'ocm-route-lcn',
+    minzoom: 8,
+    filter: ['all', ['==', ['get', 'network'], 'lcn'], ['!=', ['get', 'state'], 'proposed']],
+    haloColor: '#d8b4fe',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#9333ea', 12, '#a855f7', 16, '#b469ff'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 8, 0.9, 10, 1.3, 12, 2.3, 13, 4.8, 14, 8.8, 15, 13.0, 16, 17.5, 18, 25.0],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 8, 0.65, 10, 0.9, 12, 1.25, 13, 1.7, 14, 2.2, 16, 3.1, 18, 4.4],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.5, 12, 2.8, 13, 7.0, 14, 14.5, 15, 21.5, 16, 28.5, 18, 40.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.8, 18, 5.4],
+  },
+  {
+    id: 'ocm-route-lcn-proposed',
+    minzoom: 9,
+    filter: ['all', ['==', ['get', 'network'], 'lcn'], ['==', ['get', 'state'], 'proposed']],
+    haloColor: '#e2c6ff',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 9, '#9333ea', 12, '#a855f7', 16, '#b469ff'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 9, 1.0, 12, 2.1, 13, 4.2, 14, 7.8, 15, 11.8, 16, 16.0, 18, 22.5],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 9, 0.65, 12, 1.2, 13, 1.6, 14, 2.0, 16, 2.9, 18, 4.0],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 9, 1.1, 12, 2.5, 13, 6.2, 14, 13.0, 15, 19.5, 16, 26.0, 18, 36.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 9, 0.7, 12, 1.3, 13, 1.8, 14, 2.4, 16, 3.5, 18, 5.0],
+    dashed: true,
+  },
+  // RCN (Regional Cycle Network) - dark royal purple core with medium violet halo
+  {
+    id: 'ocm-route-rcn',
+    minzoom: 7,
+    filter: ['all', ['==', ['get', 'network'], 'rcn'], ['!=', ['get', 'state'], 'proposed']],
+    haloColor: '#b983f8',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 7, '#581c87', 12, '#6b21a8', 16, '#7e22ce'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 7, 0.9, 9, 1.3, 11, 1.8, 12, 2.5, 13, 5.2, 14, 9.4, 15, 13.8, 16, 18.5, 18, 26.5],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 7, 0.7, 10, 0.95, 12, 1.35, 13, 1.8, 14, 2.3, 16, 3.3, 18, 4.6],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 7, 1.0, 9, 1.4, 11, 2.0, 12, 3.0, 13, 7.5, 14, 15.2, 15, 22.5, 16, 30.0, 18, 42.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 7, 0.75, 10, 1.0, 12, 1.5, 13, 2.0, 14, 2.8, 16, 4.0, 18, 5.6],
+  },
+  {
+    id: 'ocm-route-rcn-proposed',
+    minzoom: 8,
+    filter: ['all', ['==', ['get', 'network'], 'rcn'], ['==', ['get', 'state'], 'proposed']],
+    haloColor: '#c99df9',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 8, '#581c87', 12, '#6b21a8', 16, '#7e22ce'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 8, 0.9, 10, 1.3, 12, 2.3, 13, 4.6, 14, 8.4, 15, 12.6, 16, 17.0, 18, 24.0],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 8, 0.65, 10, 0.9, 12, 1.25, 13, 1.7, 14, 2.2, 16, 3.1, 18, 4.2],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.0, 10, 1.4, 12, 2.7, 13, 6.8, 14, 14.0, 15, 20.5, 16, 27.5, 18, 38.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 8, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.7, 18, 5.2],
+    dashed: true,
+  },
+  // NCN & ICN (National & International Cycle Network) - warm orangy-red core with salmon halo
+  {
+    id: 'ocm-route-ncn',
+    minzoom: 5,
+    filter: [
+      'all',
+      ['match', ['get', 'network'], ['ncn', 'icn'], true, false],
+      ['!=', ['get', 'state'], 'proposed'],
+    ],
+    haloColor: '#fb9278',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 5, '#c82312', 12, '#dc2c18', 14, '#ef4423', 16, '#f25435'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 5, 0.85, 7, 1.1, 9, 1.5, 11, 2.0, 12, 2.8, 13, 5.6, 14, 10.0, 15, 14.5, 16, 19.5, 18, 28.0],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 5, 0.6, 8, 0.85, 11, 1.15, 12, 1.45, 13, 1.9, 15, 3.0, 18, 4.8],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 5, 0.9, 7, 1.2, 9, 1.6, 11, 2.2, 12, 3.4, 13, 8.0, 14, 16.0, 15, 23.5, 16, 31.5, 18, 44.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 5, 0.65, 8, 0.9, 11, 1.25, 12, 1.6, 13, 2.2, 15, 3.5, 18, 5.8],
+  },
+  {
+    id: 'ocm-route-ncn-proposed',
+    minzoom: 7,
+    filter: [
+      'all',
+      ['match', ['get', 'network'], ['ncn', 'icn'], true, false],
+      ['==', ['get', 'state'], 'proposed'],
+    ],
+    haloColor: '#fca590',
+    coreColor: ['interpolate', ['linear'], ['zoom'], 7, '#c82312', 12, '#dc2c18', 14, '#ef4423', 16, '#f25435'],
+    thinHaloWidth: ['interpolate', ['exponential', 1.4], ['zoom'], 7, 0.9, 9, 1.3, 12, 2.5, 13, 5.0, 14, 9.0, 15, 13.2, 16, 17.8, 18, 25.0],
+    thinCoreWidth: ['interpolate', ['exponential', 1.25], ['zoom'], 7, 0.65, 10, 0.9, 12, 1.25, 13, 1.7, 14, 2.2, 16, 3.1, 18, 4.4],
+    wideHaloWidth: ['interpolate', ['exponential', 1.45], ['zoom'], 7, 1.0, 9, 1.4, 12, 3.0, 13, 7.2, 14, 14.8, 15, 21.5, 16, 29.0, 18, 40.0],
+    wideCoreWidth: ['interpolate', ['exponential', 1.3], ['zoom'], 7, 0.7, 10, 0.95, 12, 1.4, 13, 1.9, 14, 2.6, 16, 3.8, 18, 5.5],
+    dashed: true,
+  },
+];
+
+const CYCLE_ROUTE_LABEL_LAYER_IDS: readonly string[] = [
+  'ocm-route-label-proposed',
+  'ocm-route-label-mtb',
+  'ocm-route-label-lcn',
+  'ocm-route-label-rcn',
+  'ocm-route-label-ncn',
+];
+
+export const CYCLE_ROUTE_LAYER_IDS: readonly string[] = [
+  ...CYCLE_ROUTE_SPECS.map((s) => s.id),
+  ...CYCLE_ROUTE_SPECS.map((s) => `${s.id}-core`),
+  ...CYCLE_ROUTE_LABEL_LAYER_IDS,
+];
+
+export function applyCycleRouteDisplayMode(
+  map: maplibregl.Map,
+  mode: CycleRouteDisplayMode,
+): void {
+  const visibility = mode === 'off' ? 'none' : 'visible';
+  for (const id of CYCLE_ROUTE_LAYER_IDS) {
+    if (map.getLayer(id)) {
+      map.setLayoutProperty(id, 'visibility', visibility);
+    }
+  }
+  if (mode === 'off') return;
+  for (const s of CYCLE_ROUTE_SPECS) {
+    if (map.getLayer(s.id)) {
+      map.setPaintProperty(s.id, 'line-width', mode === 'wide' ? s.wideHaloWidth : s.thinHaloWidth);
+    }
+    const coreId = `${s.id}-core`;
+    if (map.getLayer(coreId)) {
+      map.setPaintProperty(coreId, 'line-width', mode === 'wide' ? s.wideCoreWidth : s.thinCoreWidth);
+    }
+  }
+}
+
+function buildCycleRouteHighlightLayers(): any[] {
   // Both halo and core use 'line-opacity': 1 and 'line-cap': 'round' so there are zero
   // vertex starbursts or butt-cap steps, and the solid pastel halo stays clearly visible around planned routes.
-  const haloLayers = specs.map((s) => ({
+  const haloLayers = CYCLE_ROUTE_SPECS.map((s) => ({
     id: s.id,
     type: 'line',
     source: 'cycle_routes',
@@ -155,12 +211,12 @@ function buildCycleRouteHighlightLayers(): any[] {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': s.haloColor,
-      'line-width': s.haloWidth,
+      'line-width': s.thinHaloWidth,
       'line-opacity': 1,
     },
   }));
 
-  const coreLayers = specs.map((s) => ({
+  const coreLayers = CYCLE_ROUTE_SPECS.map((s) => ({
     id: `${s.id}-core`,
     type: 'line',
     source: 'cycle_routes',
@@ -170,7 +226,7 @@ function buildCycleRouteHighlightLayers(): any[] {
     layout: { 'line-cap': s.dashed ? 'butt' : 'round', 'line-join': 'round' },
     paint: {
       'line-color': s.coreColor,
-      'line-width': s.coreWidth,
+      'line-width': s.thinCoreWidth,
       'line-opacity': 1,
       ...(s.dashed ? { 'line-dasharray': [2.2, 1.8] } : {}),
     },

@@ -153,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
             }}
           >
             <span className="header-logo" aria-hidden="true">
-              <img src="/logo.png" alt="" className="header-logo-img" />
+              <img src="/favicon.svg" alt="" className="header-logo-img" />
             </span>
             <span className="header-brand-text">Gabi&apos;s Router</span>
           </h1>

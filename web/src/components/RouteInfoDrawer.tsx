@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   getSlotColor,
   PROFILE_INFO,
@@ -111,6 +111,11 @@ function parseRouteFeatureCollection(
   };
 }
 
+function getMaxExpandedSlots(): number {
+  if (typeof window === 'undefined') return 1;
+  return window.innerWidth > 860 && window.innerHeight >= 820 ? 2 : 1;
+}
+
 export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
   slots,
   activeSlotIdx = 0,
@@ -134,8 +139,9 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
   onCompareRobustnessVariant,
   canAddCompareSlot = false,
 }) => {
-  const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(() =>
-    isCollapsed ? null : activeSlotIdx,
+  const [maxExpanded, setMaxExpanded] = useState<number>(getMaxExpandedSlots);
+  const [expandedSlots, setExpandedSlots] = useState<number[]>(() =>
+    isCollapsed ? [] : [activeSlotIdx],
   );
   const [warningsOpenBySlot, setWarningsOpenBySlot] = useState<Record<number, boolean>>({});
   const [pinnedWarningId, setPinnedWarningId] = useState<string | null>(null);
@@ -176,31 +182,58 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
   activeSlotIdxRef.current = activeSlotIdx;
 
   useEffect(() => {
+    const handleResize = () => {
+      setMaxExpanded(getMaxExpandedSlots());
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    setExpandedSlots((prev) => {
+      if (prev.length <= maxExpanded) return prev;
+      const active = activeSlotIdxRef.current;
+      if (maxExpanded === 1 && prev.includes(active)) {
+        return [active];
+      }
+      return prev.slice(-maxExpanded);
+    });
+  }, [maxExpanded]);
+
+  useEffect(() => {
     if (internalToggleRef.current) {
       internalToggleRef.current = false;
       return;
     }
-    setExpandedSlotIdx(isCollapsed ? null : activeSlotIdxRef.current);
+    setExpandedSlots((prev) => {
+      if (isCollapsed) return [];
+      return prev.length > 0 ? prev : [activeSlotIdxRef.current];
+    });
   }, [isCollapsed]);
 
   const prevActiveSlotRef = useRef<number>(activeSlotIdx);
   useEffect(() => {
     if (prevActiveSlotRef.current !== activeSlotIdx) {
       prevActiveSlotRef.current = activeSlotIdx;
-      setExpandedSlotIdx((prev) => (prev === null ? null : activeSlotIdx));
+      setExpandedSlots((prev) => {
+        if (prev.length === 0) return [];
+        if (prev.includes(activeSlotIdx)) {
+          return [...prev.filter((idx) => idx !== activeSlotIdx), activeSlotIdx];
+        }
+        return [...prev, activeSlotIdx].slice(-maxExpanded);
+      });
     }
-  }, [activeSlotIdx]);
+  }, [activeSlotIdx, maxExpanded]);
 
   useEffect(() => {
-    setExpandedSlotIdx((prev) => {
-      if (prev === null) return null;
-      if (slots.length === 1) return 0;
-      if (prev >= slots.length) {
-        return Math.min(activeSlotIdx, Math.max(0, slots.length - 1));
-      }
-      return prev;
+    setExpandedSlots((prev) => {
+      if (prev.length === 0) return [];
+      const filtered = prev.filter((idx) => idx < slots.length);
+      if (filtered.length > 0) return filtered.slice(-maxExpanded);
+      if (slots.length === 0) return [];
+      return [Math.min(activeSlotIdx, Math.max(0, slots.length - 1))];
     });
-  }, [slots.length, activeSlotIdx]);
+  }, [slots.length, activeSlotIdx, maxExpanded]);
 
   const parsedSlots = useMemo(
     () => slots.map((slot) => parseRouteFeatureCollection(slot.route, slot.waypoints)),
@@ -210,33 +243,76 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
   const hasAnyRoute = parsedSlots.some((d) => d !== null);
   const anyRouting = slots.some((s) => s.isRouting);
   const hadAnyRouteRef = useRef<boolean>(hasAnyRoute);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const [clearsMapControls, setClearsMapControls] = useState(false);
+  const expandedKey = expandedSlots.join(',');
 
   useEffect(() => {
     if (hasAnyRoute && !hadAnyRouteRef.current && !isCollapsed) {
-      setExpandedSlotIdx(activeSlotIdx);
+      setExpandedSlots([activeSlotIdx]);
     }
     hadAnyRouteRef.current = hasAnyRoute;
   }, [hasAnyRoute, activeSlotIdx, isCollapsed]);
 
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!drawer) {
+      setClearsMapControls(false);
+      return;
+    }
+
+    let observedCtrl: Element | null = null;
+    const checkOverlap = () => {
+      if (window.innerWidth <= 860) {
+        setClearsMapControls(false);
+        return;
+      }
+      const ctrlEl = document.querySelector('#map .maplibregl-ctrl-top-right');
+      if (!ctrlEl) {
+        setClearsMapControls(false);
+        return;
+      }
+      if (ctrlEl !== observedCtrl) {
+        if (observedCtrl) ro.unobserve(observedCtrl);
+        ro.observe(ctrlEl);
+        observedCtrl = ctrlEl;
+      }
+      const ctrlBottom = ctrlEl.getBoundingClientRect().bottom;
+      const drawerTop = drawer.getBoundingClientRect().top;
+      setClearsMapControls((prev) =>
+        prev ? drawerTop < ctrlBottom + 20 : drawerTop < ctrlBottom + 10,
+      );
+    };
+
+    const ro = new ResizeObserver(checkOverlap);
+    ro.observe(drawer);
+    checkOverlap();
+    window.addEventListener('resize', checkOverlap);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', checkOverlap);
+    };
+  }, [hasAnyRoute, anyRouting, slots.length, expandedKey]);
+
   if (!hasAnyRoute && !anyRouting) return null;
 
   const isMultiSlot = slots.length > 1;
-  const allCollapsed = expandedSlotIdx === null;
+  const allCollapsed = expandedSlots.length === 0;
   const hasMultiRoutes = slots.some((s) => (s.routeIdx ?? 0) !== (slots[0]?.routeIdx ?? 0));
 
   const handleToggleSlot = (slotIdx: number) => {
-    const isCurrentlyExpanded = isMultiSlot
-      ? expandedSlotIdx === slotIdx
-      : expandedSlotIdx !== null;
-    const nextExpanded = isCurrentlyExpanded ? null : slotIdx;
-    setExpandedSlotIdx(nextExpanded);
+    const isCurrentlyExpanded = expandedSlots.includes(slotIdx);
+    const nextExpanded = isCurrentlyExpanded
+      ? expandedSlots.filter((idx) => idx !== slotIdx)
+      : [...expandedSlots, slotIdx].slice(-maxExpanded);
+    setExpandedSlots(nextExpanded);
 
-    if (nextExpanded !== null && isMultiSlot && slotIdx !== activeSlotIdx) {
+    if (!isCurrentlyExpanded && isMultiSlot && slotIdx !== activeSlotIdx) {
       prevActiveSlotRef.current = slotIdx;
       onSelectActiveSlot?.(slotIdx);
     }
 
-    const nextAllCollapsed = nextExpanded === null;
+    const nextAllCollapsed = nextExpanded.length === 0;
     if (nextAllCollapsed !== isCollapsed) {
       internalToggleRef.current = true;
       onToggleCollapse();
@@ -246,7 +322,8 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
   return (
     <div
       id="route-info"
-      className={`${allCollapsed ? 'collapsed' : ''} ${isMultiSlot ? 'multi-slot' : ''}`}
+      ref={drawerRef}
+      className={`${allCollapsed ? 'collapsed' : ''} ${isMultiSlot ? 'multi-slot' : ''} ${clearsMapControls ? 'clears-map-controls' : ''}`}
     >
       {slots.map((slot, slotIdx) => {
         const routeData = parsedSlots[slotIdx];
@@ -254,7 +331,7 @@ export const RouteInfoDrawer: React.FC<RouteInfoDrawerProps> = ({
 
         const slotColor = getSlotColor(slot, slotIdx);
         const profileMeta = getProfileMeta ? getProfileMeta(slot.profile) : PROFILE_INFO[slot.profile];
-        const barCollapsed = isMultiSlot ? expandedSlotIdx !== slotIdx : expandedSlotIdx === null;
+        const barCollapsed = !expandedSlots.includes(slotIdx);
         const slotRouteIdx = slot.routeIdx ?? 0;
         const isSlotActive = isMultiSlot && slotIdx === activeSlotIdx;
 

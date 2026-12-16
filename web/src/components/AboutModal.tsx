@@ -31,7 +31,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           <div className="about-header-text">
             <h2 id="about-title">
               <span className="header-logo about-logo" aria-hidden="true">
-                <img src="/logo.png" alt="" className="header-logo-img" />
+                <img src="/favicon.svg" alt="" className="header-logo-img" />
               </span>
               <span className="header-brand-text">Gabi&apos;s Router</span>
             </h2>

@@ -31,6 +31,7 @@ import {
 import { tilePickerControl } from '../tile-picker.ts';
 import { centerRouteControl } from '../center-control.ts';
 import { legendControl } from '../legend-control.ts';
+import { cycleRoutesControl } from '../cycle-routes-control.ts';
 import { terrain3DControl } from '../terrain-control.ts';
 import { loadedPMTiles, archivesReady } from '../hooks/useOffline.ts';
 import {
@@ -542,6 +543,7 @@ export const MapView: React.FC<MapViewProps> = ({
     map.addControl(tilePickerControl, 'top-right');
     tilePickerControl.setOffline(isOfflineMode);
     map.addControl(legendControl, 'top-right');
+    map.addControl(cycleRoutesControl, 'top-right');
     map.addControl(terrain3DControl, 'top-right');
     terrain3DControl.setOffline(isOfflineMode);
     map.addControl(centerRouteControl, 'top-right');
@@ -559,6 +561,7 @@ export const MapView: React.FC<MapViewProps> = ({
       styleReadyRef.current = true;
       registerCycleShieldImages(map);
       drawAllLayers();
+      cycleRoutesControl.syncWithStyle(map);
       terrain3DControl.syncWithStyle(map);
       if (pendingFitRouteRef.current) {
         pendingFitRouteRef.current = false;
@@ -1321,6 +1324,7 @@ export const MapView: React.FC<MapViewProps> = ({
     tilePickerControl.setOffline(isOfflineMode);
     terrain3DControl.setOffline(isOfflineMode);
     legendControl.syncBasemap(basemap);
+    cycleRoutesControl.syncBasemap(basemap);
     map.setStyle(
       isOfflineMode ? getOfflineStyle(basemap) : getOnlineStyle(basemap, thunderforestKey),
       { diff: false },
